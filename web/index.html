@@ -1545,7 +1545,7 @@
   // ---------- host messages ----------
   function applyState(msg) {
     if (typeof msg.version === "string" && msg.version) {
-      // 版本号由宿主从清单里读出来，显示成 v0.8.0。
+      // 版本号由宿主从清单里读出来，显示成 v0.1.0。
       $("version").textContent = "v" + msg.version;
     }
     if (msg.config) {

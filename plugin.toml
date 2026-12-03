@@ -1,15 +1,17 @@
 id = "planet0414.mybatis-log-restorer"
 name = "MyBatis Log Restorer"
-version = "0.8.0"
+version = "0.1.0"
 description = "把 MyBatis 日志还原成可直接执行的 SQL。打开面板会自动找日志文件（logback / log4j2 / application 里配的路径、logs/app.log 等常见落点、最后扫 **/*.log），唯一命中直接接管，多个候选列出来点一个，找不到就说明断在哪一步。另有粘贴 / 编辑器选区 / 剪贴板三种入口，按参数类型回填，处理引号转义与字符串里的问号；面板显示 SQL 类型、时间、影响行数与参数对照表，支持搜索、复制与历史。全部在本机计算，不联网、不执行程序。"
 authors = ["planet0414"]
 license = "MIT"
-change-notes = """0.8.0 — 界面按使用习惯收拾了一遍
-· 输入提示改成「把 Preparing / Parameters 两行日志粘进来，点击还原 SQL」，只说该做的事
-· 「输入转换」去掉「粘贴」「从编辑器」两个按钮，只留「还原 SQL」（选日志后按 Alt+Shift+M 仍然可用）
-· 设置里去掉「实时监听的日志文件」，路径交给自动检测与面板上的更换，不再手填
-· 工具窗口标题改成 MyBatis Log Restorer，和插件名一致
-· 面板标题旁显示版本号（由宿主从清单读取，不会和 plugin.toml 脱节）"""
+change-notes = """0.1.0 — 首个公开版本
+· 打开面板自动找日志：先读 logback / log4j2 / application 里配的路径，再试 logs/app.log 等常见落点，最后扫 **/*.log
+· 唯一命中直接接管，多个候选按「有 SQL → 写入时间」排序列出来点一个；探测不到会说明断在哪一步（没配置 / 没生成 / 被 gitignore）
+· 实时监听日志文件，追加即解析；面板里可直接切换日志、停止后再续听
+· 粘贴 / 编辑器选区 / 剪贴板三种入口，选中日志按 Alt+Shift+M 一键还原
+· 按参数类型回填，处理引号转义、字符串里的问号、null、布尔、日期
+· 面板显示 SQL 类型、时间、影响行数与参数对照表，支持搜索、复制与历史
+· 全部在本机计算，不联网、不执行程序、不修改项目文件"""
 categories = ["tools"]
 icon = "icons/icon.svg"
 icon-dark = "icons/icon_dark.svg"
