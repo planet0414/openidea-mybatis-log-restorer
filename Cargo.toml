@@ -1,0 +1,23 @@
+[package]
+name = "mybatis-log-restorer"
+version = "0.8.0"
+edition = "2024"
+publish = false
+
+# 插件独立构建（target wasm32-wasip2），不并入任何 workspace。
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.57" }
+# 面板与插件之间传 JSON；SDK 本身已经依赖 serde_json，这里只是直接使用它。
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>日志自动检测 · 面板状态稿</title>
+<style>
+  :root {
+    --pane-bg: #1e1f22;
+    --pane-elev: #2b2d30;
+    --pane-hover: #35373b;
+    --pane-border: #393b40;
+    --pane-fg: #dfe1e5;
+    --pane-strong: #ffffff;
+    --pane-muted: #9da0a8;
+    --pane-accent: #3574f0;
+    --pane-danger: #f75464;
+    --pane-warning: #e6a23c;
+    --pane-success: #4caf7d;
+    --mono: "JetBrains Mono", Consolas, monospace;
+    --ui: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px;
+    background: #d8dae0;
+    font-family: var(--ui);
+    color: #2c2c2a;
+  }
+  .page-head { max-width: 1220px; margin: 0 auto 22px; }
+  .page-head h1 { margin: 0 0 4px; font-size: 17px; font-weight: 600; }
+  .page-head p { margin: 0; font-size: 12.5px; color: #5f5e5a; line-height: 1.7; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, 380px);
+    gap: 26px 24px;
+    justify-content: center;
+    max-width: 1220px;
+    margin: 0 auto;
+  }
+  .board { display: flex; flex-direction: column; gap: 8px; }
+  .board-label { display: flex; align-items: baseline; gap: 8px; padding-left: 2px; }
+  .board-no {
+    font-family: var(--mono); font-size: 11px; font-weight: 600;
+    width: 17px; height: 17px; border-radius: 4px;
+    display: grid; place-items: center;
+    background: #2c2c2a; color: #fff; flex: none;
+  }
+  .board-name { font-size: 12.5px; font-weight: 600; }
+  .board-note { font-size: 11.5px; color: #5f5e5a; }
+
+  .pane {
+    width: 380px; height: 752px;
+    background: var(--pane-bg);
+    border-radius: 10px;
+    border: 1px solid #17181a;
+    box-shadow: 0 6px 20px rgba(20,22,26,.18);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+    color: var(--pane-fg);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  .head {
+    display: flex; align-items: center; gap: 8px;
+    padding: 9px 11px 8px;
+    background: var(--pane-elev);
+    border-bottom: 1px solid var(--pane-border);
+    flex: 0 0 auto;
+  }
+  .mark {
+    width: 21px; height: 21px; border-radius: 6px; flex: none;
+    display: grid; place-items: center;
+    background: linear-gradient(135deg, #4f8df7, #7d5cf6);
+    color: #fff; font-size: 10px; font-weight: 700;
+  }
+  .head-title { font-size: 12.5px; font-weight: 600; color: var(--pane-strong); }
+  .head-sub { font-size: 10.5px; color: var(--pane-muted); }
+
+  .tabs {
+    display: flex; gap: 2px; padding: 0 8px;
+    background: var(--pane-elev);
+    border-bottom: 1px solid var(--pane-border);
+    flex: 0 0 auto;
+  }
+  .tab {
+    padding: 7px 10px 6px; font-size: 12px; color: var(--pane-muted);
+    border-bottom: 2px solid transparent;
+  }
+  .tab.on { color: var(--pane-strong); border-bottom-color: var(--pane-accent); font-weight: 500; }
+  .num {
+    font-family: var(--mono); font-size: 9.5px;
+    background: var(--pane-hover); color: var(--pane-muted);
+    padding: 0 5px; border-radius: 8px; margin-left: 5px;
+  }
+  .tab.on .num { background: rgba(53,116,240,.22); color: #8ab4ff; }
+
+  .livebar {
+    display: flex; align-items: center; gap: 6px;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--pane-border);
+    font-size: 11px; color: var(--pane-muted);
+    flex: 0 0 auto;
+  }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--pane-muted); flex: none; }
+  .dot.live { background: var(--pane-success); box-shadow: 0 0 0 3px rgba(76,175,125,.16); }
+  .dot.busy { background: var(--pane-accent); }
+  .livebar b { color: var(--pane-strong); font-weight: 500; }
+  .livebar .path {
+    font-family: var(--mono); font-size: 10.5px;
+    color: #8ab4ff; max-width: 132px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .spacer { flex: 1; }
+  .btn {
+    font-family: var(--ui); font-size: 11px;
+    padding: 2px 8px; border-radius: 5px;
+    background: var(--pane-elev); color: var(--pane-fg);
+    border: 1px solid var(--pane-border); white-space: nowrap;
+  }
+  .btn.primary { background: var(--pane-accent); border-color: transparent; color: #fff; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--pane-muted); }
+  .btn.tiny { font-size: 10.5px; padding: 1px 6px; }
+
+  .body { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
+
+  .toolbar {
+    display: flex; align-items: center; gap: 7px;
+    padding: 6px 10px; border-bottom: 1px solid var(--pane-border);
+    font-size: 11px; color: var(--pane-muted);
+    flex: 0 0 auto;
+  }
+  .search {
+    flex: 1; display: flex; align-items: center; gap: 5px;
+    padding: 3px 7px; border-radius: 5px;
+    background: var(--pane-bg); border: 1px solid var(--pane-border);
+    font-size: 11px; color: #6b6e75;
+  }
+
+  .card {
+    border: 1px solid var(--pane-border);
+    border-radius: 7px;
+    margin: 8px 10px 0;
+    overflow: hidden;
+    background: var(--pane-bg);
+    flex: 0 0 auto;
+  }
+  .card-head {
+    display: flex; align-items: center; gap: 6px;
+    padding: 5px 8px;
+    background: #312f36;
+    border-bottom: 1px solid var(--pane-border);
+  }
+  .badge {
+    font-family: var(--mono); font-size: 9.5px; font-weight: 700; letter-spacing: .3px;
+    padding: 1px 5px; border-radius: 3px;
+  }
+  .badge.select { color: #59a6ff; background: rgba(89,166,255,.14); }
+  .badge.insert { color: #3fbf87; background: rgba(63,191,135,.14); }
+  .badge.update { color: #e0a33c; background: rgba(224,163,60,.14); }
+  .ts { font-family: var(--mono); font-size: 10px; color: var(--pane-muted); }
+  .logger {
+    font-family: var(--mono); font-size: 10px; color: var(--pane-muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .meta { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--pane-muted); }
+  .meta .rows { color: var(--pane-success); }
+  .sql {
+    margin: 0; padding: 8px 10px;
+    font-family: var(--mono); font-size: 11px; line-height: 1.62;
+    white-space: pre; color: #c9ccd1;
+    overflow-x: auto;
+  }
+  .k { color: #cf8ef4; font-weight: 600; }
+  .s { color: #6fbf73; }
+  .n { color: #56a8f5; }
+  .foot {
+    display: flex; gap: 6px; align-items: center;
+    padding: 4px 8px; border-top: 1px dashed var(--pane-border);
+    font-size: 10.5px; color: var(--pane-muted);
+  }
+  .params { border-top: 1px solid var(--pane-border); font-family: var(--mono); font-size: 10px; }
+  .params .row { display: flex; gap: 8px; padding: 3px 8px; border-bottom: 1px solid #2c2e31; }
+  .params .idx { color: #6b6e75; width: 12px; flex: none; }
+  .params .ty { color: #6daafc; width: 52px; flex: none; }
+  .params .out { color: #4caf7d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .empty {
+    margin: 10px; padding: 14px 13px;
+    border: 1px dashed var(--pane-border);
+    border-radius: 8px;
+    font-size: 11.5px; color: var(--pane-muted);
+    line-height: 1.75;
+  }
+  .empty-title { color: var(--pane-fg); font-weight: 500; font-size: 12px; margin-bottom: 6px; }
+  .empty p { margin: 5px 0; }
+  code {
+    font-family: var(--mono); font-size: 10.5px;
+    background: var(--pane-hover); padding: 1px 4px; border-radius: 3px; color: #c9ccd1;
+  }
+
+  .cands { padding: 6px 0; overflow-y: auto; }
+  .cand {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 12px; font-size: 11.5px;
+    border-left: 2px solid transparent;
+  }
+  .cand.hover { background: #2e436e; border-left-color: var(--pane-accent); }
+  .cand .name {
+    font-family: var(--mono); font-size: 11px; color: var(--pane-fg);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1;
+  }
+  .cand .size { font-family: var(--mono); font-size: 10px; color: var(--pane-muted); flex: none; }
+  .cand .when { font-size: 10px; color: var(--pane-muted); flex: none; width: 62px; text-align: right; }
+  .tag {
+    font-size: 9.5px; padding: 0 5px; border-radius: 3px; flex: none;
+    border: 1px solid transparent;
+  }
+  .tag.ok { color: #4caf7d; background: rgba(76,175,125,.13); border-color: rgba(76,175,125,.3); }
+  .tag.dim { color: #7d8089; background: #2b2d30; }
+
+  .diag { padding: 10px 12px; font-size: 11.5px; line-height: 1.95; color: var(--pane-muted); }
+  .diag .x { color: var(--pane-danger); margin-right: 7px; font-size: 11px; }
+  .diag .v { color: var(--pane-success); margin-right: 7px; font-size: 11px; }
+  .pre {
+    margin: 9px 0 0; padding: 9px 11px;
+    background: #17181a; border: 1px solid var(--pane-border); border-radius: 6px;
+    font-family: var(--mono); font-size: 10.5px; line-height: 1.8;
+    color: #c9ccd1; white-space: pre; overflow-x: auto;
+  }
+  .pre .key { color: #6daafc; }
+  .pre .val { color: #6fbf73; }
+  .btnrow { display: flex; gap: 7px; margin-top: 10px; }
+
+  .skeleton { margin: 8px 10px 0; border: 1px solid var(--pane-border); border-radius: 7px; padding: 10px; }
+  .sk-line {
+    height: 8px; border-radius: 4px; background: #2b2d30;
+    margin-bottom: 7px;
+  }
+  .sk-line.head { width: 42%; height: 7px; background: #33353a; }
+  .sk-line.w1 { width: 88%; }
+  .sk-line.w2 { width: 64%; }
+  .sk-line.w3 { width: 76%; }
+  @keyframes pulse { 0%,100% { opacity: .45; } 50% { opacity: .85; } }
+  .sk-line { animation: pulse 1.4s ease-in-out infinite; }
+
+  .note { font-size: 10.5px; color: #6b6e75; padding: 8px 12px 0; line-height: 1.6; }
+  .mt-auto { margin-top: auto; }
+  .pb { padding-bottom: 10px; }
+</style>
+</head>
+<body>
+
+<div class="page-head">
+  <h1>日志自动检测 · 面板状态稿</h1>
+  <p>380px 右侧工具窗，深色主题。六种状态按打开插件后的顺序排列：先出缓存、后台探测、按命中数量分三路，外加「文件在但没有 SQL」和「用户手动停掉」两个收尾态。</p>
+</div>
+
+<div class="grid">
+
+  <!-- ① 检测中 -->
+  <div class="board">
+    <div class="board-label">
+      <span class="board-no">1</span>
+      <span class="board-name">检测中</span>
+      <span class="board-note">打开面板 0–800ms</span>
+    </div>
+    <div class="pane">
+      <div class="head">
+        <div class="mark">MB</div>
+        <div>
+          <div class="head-title">MyBatis Log</div>
+          <div class="head-sub">demo-service</div>
+        </div>
+      </div>
+      <div class="tabs">
+        <div class="tab on">日志检测 SQL</div>
+        <div class="tab">输入转换</div>
+      </div>
+      <div class="livebar">
+        <span class="dot busy"></span>
+        <span>正在查找日志文件…</span>
+        <span class="spacer"></span>
+        <span class="btn" style="opacity:.45">开始监听</span>
+      </div>
+      <div class="body">
+        <div class="note">上次的结果先画出来，探测结果回来再替换状态条 —— 不会白屏等。</div>
+        <div class="skeleton">
+          <div class="sk-line head"></div>
+          <div class="sk-line w1"></div>
+          <div class="sk-line w2"></div>
+        </div>
+        <div class="skeleton">
+          <div class="sk-line head"></div>
+          <div class="sk-line w3"></div>
+          <div class="sk-line w2"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ② 唯一命中 -->
+  <div class="board">
+    <div class="board-label">
+      <span class="board-no">2</span>
+      <span class="board-name">唯一命中</span>
+      <span class="board-note">自动接管，可停</span>
+    </div>
+    <div class="pane">
+      <div class="head">
+        <div class="mark">MB</div>
+        <div>
+          <div class="head-title">MyBatis Log</div>
+          <div class="head-sub">demo-service</div>
+        </div>
+      </div>
+      <div class="tabs">
+        <div class="tab on">日志检测 SQL<span class="num">2</span></div>
+        <div class="tab">输入转换</div>
+      </div>
+      <div class="livebar">
+        <span class="dot live"></span>
+        <span style="color:var(--pane-strong);font-weight:500">自动接管</span>
+        <span class="path">logs/app.log</span>
+        <span class="spacer"></span>
+        <span class="btn tiny">换</span>
+        <span class="btn tiny">停</span>
+      </div>
+      <div class="body">
+        <div class="toolbar">
+          <span class="search">搜索 SQL / 表名 / 参数</span>
+          <span>2 / 2</span>
+          <span class="spacer"></span>
+          <span class="btn tiny ghost">复制全部</span>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="badge select">SELECT</span>
+            <span class="ts">15:52:07.418</span>
+            <span class="logger">ConcertMapper.selectUpcoming</span>
+            <span class="meta"><span class="rows">12 行</span></span>
+          </div>
+          <pre class="sql"><span class="k">SELECT</span> id, title, city, show_time
+<span class="k">FROM</span> t_concert
+<span class="k">WHERE</span> artist_id = <span class="n">1024</span>
+  <span class="k">AND</span> show_time &gt; <span class="s">'2026-12-01 00:00:00'</span>
+<span class="k">ORDER BY</span> show_time <span class="k">ASC</span>
+<span class="k">LIMIT</span> <span class="n">20</span></pre>
+          <div class="foot">
+            <span>1 个参数</span>
+            <span class="spacer"></span>
+            <span class="btn tiny ghost">复制</span>
+          </div>
+          <div class="params">
+            <div class="row"><span class="idx">1</span><span class="ty">Long</span><span class="out">1024</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="badge insert">INSERT</span>
+            <span class="ts">15:52:09.031</span>
+            <span class="logger">OrderMapper.insert</span>
+            <span class="meta"><span class="rows">1 行</span></span>
+          </div>
+          <pre class="sql"><span class="k">INSERT INTO</span> t_order (id, user_id, amount)
+<span class="k">VALUES</span> (<span class="n">88012</span>, <span class="n">1024</span>, <span class="n">680.00</span>)</pre>
+          <div class="foot">
+            <span>3 个参数</span>
+            <span class="spacer"></span>
+            <span class="btn tiny ghost">复制</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ③ 多个候选 -->
+  <div class="board">
+    <div class="board-label">
+      <span class="board-no">3</span>
+      <span class="board-name">多个候选</span>
+      <span class="board-note">不替用户选，列出来点一下</span>
+    </div>
+    <div class="pane">
+      <div class="head">
+        <div class="mark">MB</div>
+        <div>
+          <div class="head-title">MyBatis Log</div>
+          <div class="head-sub">demo-service</div>
+        </div>
+      </div>
+      <div class="tabs">
+        <div class="tab on">日志检测 SQL</div>
+        <div class="tab">输入转换</div>
+      </div>
+      <div class="livebar">
+        <span class="dot"></span>
+        <span>找到 <b>3</b> 个日志文件</span>
+        <span class="spacer"></span>
+        <span class="btn tiny ghost">重新检测</span>
+      </div>
+      <div class="body">
+        <div class="cands">
+          <div class="cand hover">
+            <span class="name">logs/app.log</span>
+            <span class="size">2.1 MB</span>
+            <span class="when">3 分钟前</span>
+            <span class="tag ok">有 SQL</span>
+          </div>
+          <div class="cand">
+            <span class="name">logs/sql.log</span>
+            <span class="size">84 KB</span>
+            <span class="when">12 分钟前</span>
+            <span class="tag dim">空</span>
+          </div>
+          <div class="cand">
+            <span class="name">target/logs/app.log</span>
+            <span class="size">1.2 MB</span>
+            <span class="when">昨天</span>
+            <span class="tag dim">旧</span>
+          </div>
+        </div>
+        <div class="note">按「有 SQL → 写入时间」排序。点一行直接接管，不再弹确认。</div>
+        <div class="mt-auto pb" style="border-top:1px solid var(--pane-border);padding-top:10px">
+          <div class="btnrow" style="padding:0 12px">
+            <span class="btn" style="flex:1;text-align:center">浏览其他文件…</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ④ 没找到 -->
+  <div class="board">
+    <div class="board-label">
+      <span class="board-no">4</span>
+      <span class="board-name">没有找到</span>
+      <span class="board-note">诊断到具体哪一步断了</span>
+    </div>
+    <div class="pane">
+      <div class="head">
+        <div class="mark">MB</div>
+        <div>
+          <div class="head-title">MyBatis Log</div>
+          <div class="head-sub">demo-service</div>
+        </div>
+      </div>
+      <div class="tabs">
+        <div class="tab on">日志检测 SQL</div>
+        <div class="tab">输入转换</div>
+      </div>
+      <div class="livebar">
+        <span class="dot"></span>
+        <span>没有找到日志文件</span>
+        <span class="spacer"></span>
+        <span class="btn tiny ghost">重新检测</span>
+      </div>
+      <div class="body">
+        <div class="diag">
+          <div><span class="x">✕</span>logback.xml 里没有 &lt;file&gt;</div>
+          <div><span class="x">✕</span>application.yml 没有 logging.file.name</div>
+          <div><span class="x">✕</span>logs/ 目录里没有 .log 文件</div>
+          <p style="margin:12px 0 0">最常见的原因：日志只输出到控制台。加几行就能落盘：</p>
+          <pre class="pre"><span class="key">logging:</span>
+  <span class="key">file:</span>
+    <span class="key">name:</span> <span class="val">logs/app.log</span>
+  <span class="key">level:</span>
+    <span class="key">com.demo.mapper:</span> <span class="val">debug</span></pre>
+          <div class="btnrow">
+            <span class="btn primary">复制这段配置</span>
+            <span class="btn">选择文件…</span>
+          </div>
+        </div>
+        <div class="note">三项检查各自独立判定 —— 用户能看到断在「没配置」还是「配了但没生成」。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ⑤ 文件在但没有 SQL -->
+  <div class="board">
+    <div class="board-label">
+      <span class="board-no">5</span>
+      <span class="board-name">文件在，但没有 SQL</span>
+      <span class="board-note">和「没找到」完全两回事</span>
+    </div>
+    <div class="pane">
+      <div class="head">
+        <div class="mark">MB</div>
+        <div>
+          <div class="head-title">MyBatis Log</div>
+          <div class="head-sub">demo-service</div>
+        </div>
+      </div>
+      <div class="tabs">
+        <div class="tab on">日志检测 SQL</div>
+        <div class="tab">输入转换</div>
+      </div>
+      <div class="livebar">
+        <span class="dot live"></span>
+        <span>已接管</span>
+        <span class="path">logs/app.log</span>
+        <span class="spacer"></span>
+        <span class="btn tiny">换</span>
+        <span class="btn tiny">停</span>
+      </div>
+      <div class="body">
+        <div class="empty">
+          <div class="empty-title">文件在动，但还没有 MyBatis 日志</div>
+          <p>已读到末尾 <code>2.1 MB</code>，没有 <code>Preparing:</code> 行。</p>
+          <p style="margin-top:9px">按顺序查这三处：</p>
+          <p>1. mapper 包的日志级别是不是 <code>debug</code><br>
+             2. 服务是不是刚启动，还没有请求进来<br>
+             3. 日志是不是滚动到 <code>app.2026-12-03.log</code> 了</p>
+          <div class="btnrow">
+            <span class="btn primary">复制日志配置</span>
+            <span class="btn">换个文件</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ⑥ 用户停掉 -->
+  <div class="board">
+    <div class="board-label">
+      <span class="board-no">6</span>
+      <span class="board-name">用户停掉</span>
+      <span class="board-note">记住这次不要，别自己再起来</span>
+    </div>
+    <div class="pane">
+      <div class="head">
+        <div class="mark">MB</div>
+        <div>
+          <div class="head-title">MyBatis Log</div>
+          <div class="head-sub">demo-service</div>
+        </div>
+      </div>
+      <div class="tabs">
+        <div class="tab on">日志检测 SQL</div>
+        <div class="tab">输入转换</div>
+      </div>
+      <div class="livebar">
+        <span class="dot"></span>
+        <span>未监听</span>
+        <span class="spacer"></span>
+        <span class="btn tiny">开始监听</span>
+      </div>
+      <div class="body">
+        <div class="empty">
+          <div class="empty-title">已停止监听</div>
+          <p>本次会话不会再自动接管 <code>logs/app.log</code>。</p>
+          <p>需要时点右上「开始监听」，或在这里选别的文件。</p>
+          <div class="btnrow">
+            <span class="btn primary">重新开始</span>
+            <span class="btn">选择文件…</span>
+          </div>
+        </div>
+        <div class="note">停止是显式意图，要压过自动探测；重开 IDE 时才重新检测。</div>
+      </div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

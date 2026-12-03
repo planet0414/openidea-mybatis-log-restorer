@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>切换检测日志 · 设计稿</title>
+<style>
+  :root {
+    --bg: #1e1f22;
+    --bg-elevated: #2b2d30;
+    --bg-hover: #35373b;
+    --bg-input: #1e1f22;
+    --fg: #dfe1e5;
+    --fg-strong: #ffffff;
+    --fg-muted: #9da0a8;
+    --border: #393b40;
+    --accent: #3574f0;
+    --success: #4caf7d;
+    --warning: #e6a23c;
+    --mono: "JetBrains Mono", Consolas, "Courier New", monospace;
+    --ui: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 22px 40px;
+    background: #131416;
+    color: var(--fg);
+    font-family: var(--ui);
+    font-size: 13px;
+  }
+  h2 {
+    font-size: 12px; font-weight: 600; letter-spacing: .4px;
+    color: #8b8f98; text-transform: uppercase;
+    margin: 0 0 12px;
+  }
+  h2 span { text-transform: none; letter-spacing: 0; color: #5f646d; margin-left: 8px; font-weight: 400; }
+  .row { display: flex; gap: 22px; align-items: flex-start; margin-bottom: 36px; }
+  .col { width: 380px; flex: 0 0 auto; }
+  .tagline { font-size: 11px; color: #6f747d; margin: 9px 2px 0; line-height: 1.65; }
+  .tagline b { color: #aeb3bc; font-weight: 600; }
+
+  /* ---------- 面板 ---------- */
+  .pane {
+    width: 380px;
+    background: var(--bg);
+    border: 1px solid #34363b;
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    box-shadow: 0 10px 30px rgba(0,0,0,.35);
+  }
+  .pane.tall { height: 700px; }
+  .pane.short { height: 250px; }
+  .pane.mini { height: 286px; }
+
+  .header {
+    display: flex; align-items: flex-start; gap: 8px;
+    padding: 9px 12px 8px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-elevated);
+    flex: 0 0 auto;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; }
+  .brand-mark {
+    width: 22px; height: 22px; border-radius: 6px;
+    display: grid; place-items: center;
+    background: linear-gradient(135deg, #4f8df7, #7d5cf6);
+    color: #fff; font-size: 11px; font-weight: 700;
+  }
+  .brand-title { font-size: 12.5px; font-weight: 600; color: var(--fg-strong); }
+  .brand-sub { font-size: 11px; color: var(--fg-muted); }
+  .header-actions { margin-left: auto; display: flex; gap: 6px; font-size: 11px; color: var(--fg-muted); }
+
+  .tabs {
+    display: flex; gap: 2px; padding: 0 8px;
+    background: var(--bg-elevated);
+    border-bottom: 1px solid var(--border);
+    flex: 0 0 auto;
+  }
+  .tab { padding: 6px 9px; font-size: 11.5px; color: var(--fg-muted); border-bottom: 2px solid transparent; }
+  .tab.active { color: var(--fg-strong); border-bottom-color: var(--accent); }
+
+  /* ---------- 状态条 ---------- */
+  .lb { position: relative; z-index: 5; flex: 0 0 auto; }
+  .livebar {
+    display: flex; align-items: center; gap: 7px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-elevated);
+    font-size: 11.5px;
+    color: var(--fg-muted);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-muted); flex: 0 0 auto; }
+  .dot.on { background: var(--success); box-shadow: 0 0 0 3px rgba(76,175,125,.16); }
+  .lt {
+    color: var(--fg); flex: 0 1 auto; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .livepath {
+    font-family: var(--mono); font-size: 10.5px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    max-width: 45%;
+  }
+  .acts { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+
+  button {
+    font-family: inherit; font-size: 11px; color: var(--fg);
+    background: var(--bg-elevated); border: 1px solid var(--border);
+    border-radius: 5px; padding: 2px 7px; cursor: pointer; white-space: nowrap;
+  }
+  button:hover { background: var(--bg-hover); }
+  button.outlined { background: #35373b; border-color: #4a4d52; }
+  button.ghost { background: transparent; border-color: transparent; color: #b9bec7; padding: 2px 4px; }
+  button.ghost.dim2 { color: var(--fg-muted); }
+  button.ghost:hover { color: var(--fg); background: var(--bg-hover); }
+  button.ghost.on { color: var(--fg); background: var(--bg-hover); }
+  .caret { font-size: 8px; opacity: .75; margin-left: 3px; }
+
+  /* ---------- 主体 ---------- */
+  .body { flex: 1 1 auto; overflow: hidden; display: flex; flex-direction: column; }
+  .toolbar-line {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 12px; border-bottom: 1px solid var(--border);
+    font-size: 11.5px; color: var(--fg-muted); flex: 0 0 auto;
+  }
+  .search {
+    flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px;
+    background: var(--bg-input); border: 1px solid var(--border);
+    border-radius: 5px; padding: 3px 7px; font-size: 11px;
+    color: #7f858e;
+  }
+  .summary { flex: 0 0 auto; white-space: nowrap; }
+  .count-pill { font-size: 10px; padding: 0 5px; border-radius: 3px; background: var(--bg-hover); color: var(--fg); }
+  .results { padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+
+  /* ---------- 卡片 ---------- */
+  .card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elevated); overflow: hidden; }
+  .card-head {
+    display: flex; align-items: center; gap: 7px;
+    padding: 5px 8px; border-bottom: 1px solid var(--border);
+    background: #313337;
+  }
+  .badge { font-family: var(--mono); font-size: 9.5px; font-weight: 700; letter-spacing: .4px; padding: 1px 5px; border-radius: 3px; }
+  .badge.SELECT { color: #59a6ff; background: rgba(89,166,255,.14); }
+  .badge.UPDATE { color: #e0a33c; background: rgba(224,163,60,.14); }
+  .ts { font-family: var(--mono); font-size: 10px; color: var(--fg-muted); }
+  .logger { font-family: var(--mono); font-size: 10px; color: #7c828c; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .meta { margin-left: auto; display: flex; gap: 6px; font-family: var(--mono); font-size: 10px; color: var(--fg-muted); flex: 0 0 auto; }
+  .meta .rows { color: var(--success); }
+  .sql {
+    margin: 0; padding: 7px 9px 8px;
+    font-family: var(--mono); font-size: 11px; line-height: 1.55;
+    color: #cfd3da; white-space: pre; overflow: hidden;
+  }
+  .kw { color: #cf8ee6; }
+  .str { color: #6aab73; }
+
+  /* ---------- 切换器 ---------- */
+  .switcher {
+    position: absolute;
+    top: 100%;
+    left: 8px;
+    right: 8px;
+    margin-top: 4px;
+    background: #2b2d30;
+    border: 1px solid #43464c;
+    border-radius: 8px;
+    box-shadow: 0 12px 32px rgba(0,0,0,.55);
+    overflow: hidden;
+    z-index: 30;
+  }
+  .sw-head {
+    display: flex; align-items: baseline; gap: 6px;
+    padding: 7px 10px; font-size: 11px; color: var(--fg);
+    border-bottom: 1px solid var(--border);
+  }
+  .sw-head .sub { margin-left: auto; font-size: 10px; color: var(--fg-muted); }
+  .sw-row {
+    display: flex; align-items: flex-start; gap: 7px;
+    width: 100%; padding: 6px 10px;
+    background: transparent; border: 0; border-radius: 0;
+    border-left: 2px solid transparent;
+    text-align: left; cursor: pointer;
+  }
+  .sw-row + .sw-row { border-top: 1px solid #333539; }
+  .sw-row:hover { background: var(--bg-hover); border-left-color: var(--accent); }
+  .sw-row.cur { background: rgba(53,116,240,.13); border-left-color: var(--accent); }
+  .chk { width: 12px; flex: 0 0 auto; color: var(--accent); font-size: 10px; line-height: 16px; text-align: center; }
+  .sw-main { flex: 1 1 auto; min-width: 0; }
+  .sw-nm { font-family: var(--mono); font-size: 11px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sw-sub { display: block; margin-top: 1px; font-size: 10px; color: #7f858e; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill { flex: 0 0 auto; font-size: 9.5px; padding: 0 5px; border-radius: 8px; line-height: 15px; margin-top: 1px; border: 1px solid transparent; }
+  .pill.on { color: var(--success); background: rgba(76,175,125,.14); border-color: rgba(76,175,125,.28); }
+  .pill.sql { color: #59a6ff; background: rgba(89,166,255,.12); border-color: rgba(89,166,255,.24); }
+  .pill.none { color: #8a8f98; background: #2f3135; border-color: #3d4045; }
+  .sw-note { padding: 8px 10px 9px; font-size: 10.5px; color: #8b9099; line-height: 1.6; }
+  .sw-foot {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 10px; border-top: 1px solid var(--border);
+    background: #282a2d;
+  }
+  .sp { margin-left: auto; }
+
+  /* ---------- 候选列表 ---------- */
+  .cands { padding: 2px 0 0; }
+  .cands-hint { padding: 9px 12px 7px; font-size: 11px; color: var(--fg-muted); line-height: 1.6; }
+  .cand {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 8px 12px; font-size: 11.5px; text-align: left;
+    background: transparent; border: 0; border-radius: 0;
+    border-left: 2px solid transparent; cursor: pointer;
+  }
+  .cand:hover { background: var(--bg-hover); border-left-color: var(--accent); }
+  .cand + .cand { border-top: 1px solid var(--border); }
+  .cand .nm { flex: 1 1 auto; min-width: 0; font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cand .sz { flex: 0 0 auto; font-family: var(--mono); font-size: 10px; color: var(--fg-muted); }
+  .cand .wh { flex: 0 0 auto; font-size: 10px; color: var(--fg-muted); width: 56px; text-align: right; }
+  .tag { flex: 0 0 auto; font-size: 9.5px; padding: 0 5px; border-radius: 3px; border: 1px solid transparent; }
+  .tag.ok { color: var(--success); background: rgba(76,175,125,.13); border-color: rgba(76,175,125,.3); }
+  .tag.dim { color: var(--fg-muted); background: var(--bg-hover); border-color: var(--border); }
+  .cands-foot { padding: 10px 12px 8px; border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+
+<h2>一 · 按钮文案与排布<span>三种排法，选一个</span></h2>
+<div class="row">
+
+  <div class="col">
+    <div class="pane short">
+      <div class="header">
+        <div class="brand"><div class="brand-mark">ML</div>
+          <div><div class="brand-title">MyBatis Log Restorer</div>
+          <div class="brand-sub">自动探测 · e-plugin</div></div></div>
+        <div class="header-actions"><span>设置</span><span>清空</span></div>
+      </div>
+      <div class="tabs"><div class="tab active">日志检测 SQL <span class="count-pill">5</span></div><div class="tab">输入转换</div></div>
+      <div class="lb">
+        <div class="livebar">
+          <span class="dot on"></span>
+          <span class="lt">自动接管</span>
+          <span class="livepath">web/mlive.log</span>
+          <span class="acts">
+            <button class="outlined">更换检测日志</button>
+            <button class="outlined">停止检测</button>
+          </span>
+        </div>
+      </div>
+      <div class="body">
+        <div class="results">
+          <div class="card">
+            <div class="card-head"><span class="badge SELECT">SELECT</span><span class="ts">15:52:07.418</span>
+              <span class="logger">c.d.mapper.ConcertMapper</span><span class="meta"><span class="rows">12 行</span></span></div>
+            <pre class="sql"><span class="kw">select</span> id, title, city
+<span class="kw">from</span> t_concert
+<span class="kw">where</span> city = <span class="str">'上海'</span></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="tagline"><b>A 单行 · 描边按钮</b><br>两个动作最显眼，路径只剩约 90px。<br>面板拖窄时先挤掉的是文件名。</div>
+  </div>
+
+  <div class="col">
+    <div class="pane short">
+      <div class="header">
+        <div class="brand"><div class="brand-mark">ML</div>
+          <div><div class="brand-title">MyBatis Log Restorer</div>
+          <div class="brand-sub">自动探测 · e-plugin</div></div></div>
+        <div class="header-actions"><span>设置</span><span>清空</span></div>
+      </div>
+      <div class="tabs"><div class="tab active">日志检测 SQL <span class="count-pill">5</span></div><div class="tab">输入转换</div></div>
+      <div class="lb">
+        <div class="livebar">
+          <span class="dot on"></span>
+          <span class="lt">自动接管</span>
+          <span class="livepath">web/mlive.log</span>
+          <span class="acts">
+            <button class="ghost">更换检测日志<span class="caret">▾</span></button>
+            <button class="ghost dim2">停止检测</button>
+          </span>
+        </div>
+      </div>
+      <div class="body">
+        <div class="results">
+          <div class="card">
+            <div class="card-head"><span class="badge SELECT">SELECT</span><span class="ts">15:52:07.418</span>
+              <span class="logger">c.d.mapper.ConcertMapper</span><span class="meta"><span class="rows">12 行</span></span></div>
+            <pre class="sql"><span class="kw">select</span> id, title, city
+<span class="kw">from</span> t_concert
+<span class="kw">where</span> city = <span class="str">'上海'</span></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="tagline"><b>B 单行 · 文字按钮</b><br>动作降为次要，路径多留 40px。<br>停止检测是低频操作，弱化不亏。</div>
+  </div>
+
+  <div class="col">
+    <div class="pane short">
+      <div class="header">
+        <div class="brand"><div class="brand-mark">ML</div>
+          <div><div class="brand-title">MyBatis Log Restorer</div>
+          <div class="brand-sub">自动探测 · e-plugin</div></div></div>
+        <div class="header-actions"><span>设置</span><span>清空</span></div>
+      </div>
+      <div class="tabs"><div class="tab active">日志检测 SQL <span class="count-pill">5</span></div><div class="tab">输入转换</div></div>
+      <div class="lb">
+        <div class="livebar" style="flex-wrap:wrap; row-gap:1px">
+          <span class="dot on"></span>
+          <span class="lt">自动接管</span>
+          <span class="livepath" style="max-width:calc(100% - 42px)">web/mlive.log</span>
+          <span class="acts" style="width:100%; margin-left:14px; gap:14px;">
+            <button class="ghost">更换检测日志</button>
+            <button class="ghost dim2">停止检测</button>
+          </span>
+        </div>
+      </div>
+      <div class="body">
+        <div class="results">
+          <div class="card">
+            <div class="card-head"><span class="badge SELECT">SELECT</span><span class="ts">15:52:07.418</span>
+              <span class="logger">c.d.mapper.ConcertMapper</span><span class="meta"><span class="rows">12 行</span></span></div>
+            <pre class="sql"><span class="kw">select</span> id, title, city
+<span class="kw">from</span> t_concert
+<span class="kw">where</span> city = <span class="str">'上海'</span></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="tagline"><b>C 双行</b><br>路径独占一行，动作另起一行右对齐。<br>信息最完整，代价是多占 18px 高度。</div>
+  </div>
+
+</div>
+
+<h2>二 · 切换器：就地切换日志文件<span>不弹系统文件框</span></h2>
+<div class="row">
+
+  <div class="col">
+    <div class="pane tall">
+      <div class="header">
+        <div class="brand"><div class="brand-mark">ML</div>
+          <div><div class="brand-title">MyBatis Log Restorer</div>
+          <div class="brand-sub">自动探测 · e-plugin</div></div></div>
+        <div class="header-actions"><span>设置</span><span>清空</span></div>
+      </div>
+      <div class="tabs"><div class="tab active">日志检测 SQL <span class="count-pill">5</span></div><div class="tab">输入转换</div></div>
+      <div class="lb">
+        <div class="livebar">
+          <span class="dot on"></span>
+          <span class="lt">自动接管</span>
+          <span class="livepath">web/mlive.log</span>
+          <span class="acts">
+            <button class="ghost on">更换检测日志<span class="caret">▴</span></button>
+            <button class="ghost dim2">停止检测</button>
+          </span>
+        </div>
+        <div class="switcher">
+          <div class="sw-head">当前工作区的日志文件<span class="sub">点一行切换</span></div>
+          <div class="sw-row cur">
+            <span class="chk">✓</span>
+            <span class="sw-main">
+              <span class="sw-nm">web/mlive.log</span>
+              <span class="sw-sub">2.1 MB · 2 分钟前 · 已还原 4 条 SQL · 配置指定</span>
+            </span>
+            <span class="pill on">监听中</span>
+          </div>
+          <div class="sw-row">
+            <span class="chk"></span>
+            <span class="sw-main">
+              <span class="sw-nm">logs/sql.log</span>
+              <span class="sw-sub">84 KB · 12 分钟前 · 里面有 2 条 SQL · 约定路径</span>
+            </span>
+            <span class="pill sql">有 SQL</span>
+          </div>
+          <div class="sw-row">
+            <span class="chk"></span>
+            <span class="sw-main">
+              <span class="sw-nm">target/logs/app.log</span>
+              <span class="sw-sub">1.2 MB · 昨天 · 没有 MyBatis 日志 · 扫描发现</span>
+            </span>
+            <span class="pill none">无 SQL</span>
+          </div>
+          <div class="sw-row">
+            <span class="chk"></span>
+            <span class="sw-main">
+              <span class="sw-nm">logs/app.log.2026-12-02.0.gz</span>
+              <span class="sw-sub">3.4 MB · 昨天 · 轮转归档</span>
+            </span>
+            <span class="pill none">归档</span>
+          </div>
+          <div class="sw-foot">
+            <button>重新检测</button>
+            <span class="sp"></span>
+            <button>浏览其他文件…</button>
+          </div>
+        </div>
+      </div>
+      <div class="body">
+        <div class="toolbar-line">
+          <span class="search">🔍 搜索 SQL / 表名 / 参数</span>
+          <span class="summary"><span class="count-pill">5 条</span></span>
+          <button class="ghost">复制全部</button>
+        </div>
+        <div class="results">
+          <div class="card">
+            <div class="card-head"><span class="badge SELECT">SELECT</span><span class="ts">15:52:07.418</span>
+              <span class="logger">c.d.mapper.ConcertMapper</span><span class="meta"><span class="rows">12 行</span></span></div>
+            <pre class="sql"><span class="kw">select</span> id, title, city
+<span class="kw">from</span> t_concert
+<span class="kw">where</span> city = <span class="str">'上海'</span></pre>
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="badge UPDATE">UPDATE</span><span class="ts">15:52:09.031</span>
+              <span class="logger">c.d.mapper.OrderMapper</span><span class="meta"><span class="rows">1 行</span></span></div>
+            <pre class="sql"><span class="kw">update</span> t_order <span class="kw">set</span> status = 2
+<span class="kw">where</span> id = 88012</pre>
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="badge SELECT">SELECT</span><span class="ts">15:52:11.204</span>
+              <span class="logger">c.d.mapper.VenueMapper</span><span class="meta"><span class="rows">3 行</span></span></div>
+            <pre class="sql"><span class="kw">select</span> id, name <span class="kw">from</span> t_venue <span class="kw">where</span> city = 310</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="tagline"><b>点「更换检测日志」就地展开</b>，宽 362px，浮在结果区上方，不挤压列表。<br>当前项蓝底 + 竖条 + 勾选；其余行用「有 SQL / 无 SQL / 归档」标出值不值得切。二级行写大小、最后写入、探测来源（配置 / 约定 / 扫描）。</div>
+  </div>
+
+  <div class="col">
+    <div class="pane tall">
+      <div class="header">
+        <div class="brand"><div class="brand-mark">ML</div>
+          <div><div class="brand-title">MyBatis Log Restorer</div>
+          <div class="brand-sub">自动探测 · e-plugin</div></div></div>
+        <div class="header-actions"><span>设置</span><span>清空</span></div>
+      </div>
+      <div class="tabs"><div class="tab active">日志检测 SQL</div><div class="tab">输入转换</div></div>
+      <div class="lb">
+        <div class="livebar">
+          <span class="dot"></span>
+          <span class="lt">检测到 3 个日志文件</span>
+          <span class="acts"><button class="outlined">开始监听</button></span>
+        </div>
+      </div>
+      <div class="body">
+        <div class="cands">
+          <div class="cands-hint">当前工作区检测到 3 个日志文件，选择一个开始监听</div>
+          <button class="cand">
+            <span class="nm">logs/app.log</span><span class="sz">2.1 MB</span>
+            <span class="wh">3 分钟前</span><span class="tag ok">有 SQL</span>
+          </button>
+          <button class="cand">
+            <span class="nm">logs/sql.log</span><span class="sz">84 KB</span>
+            <span class="wh">12 分钟前</span><span class="tag dim">无 SQL</span>
+          </button>
+          <button class="cand">
+            <span class="nm">target/logs/app.log</span><span class="sz">1.2 MB</span>
+            <span class="wh">昨天</span><span class="tag dim">无 SQL</span>
+          </button>
+          <div class="cands-foot"><button>浏览其他文件…</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="tagline"><b>未监听 · 多候选</b><br>提示行改成整句「当前工作区检测到 3 个日志文件，选择一个开始监听」，状态条只写数量，不重复同一句话。</div>
+  </div>
+
+</div>
+
+<h2>三 · 边界：只有一个 / 一个都没有</h2>
+<div class="row">
+
+  <div class="col">
+    <div class="pane mini">
+      <div class="lb">
+        <div class="livebar">
+          <span class="dot on"></span>
+          <span class="lt">自动接管</span>
+          <span class="livepath">web/mlive.log</span>
+          <span class="acts">
+            <button class="ghost on">更换检测日志<span class="caret">▴</span></button>
+            <button class="ghost dim2">停止检测</button>
+          </span>
+        </div>
+        <div class="switcher">
+          <div class="sw-head">当前工作区的日志文件<span class="sub">1 个</span></div>
+          <div class="sw-row cur">
+            <span class="chk">✓</span>
+            <span class="sw-main">
+              <span class="sw-nm">web/mlive.log</span>
+              <span class="sw-sub">2.1 MB · 2 分钟前 · 配置指定</span>
+            </span>
+            <span class="pill on">监听中</span>
+          </div>
+          <div class="sw-note">只找到这一个。日志轮转出新文件时会自动出现在这里。</div>
+          <div class="sw-foot">
+            <button>重新检测</button>
+            <span class="sp"></span>
+            <button>浏览其他文件…</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="tagline"><b>只有一个候选</b>：照样列出来（带「监听中」），下面补一句说明，否则会以为面板坏了。</div>
+  </div>
+
+  <div class="col">
+    <div class="pane mini">
+      <div class="lb">
+        <div class="livebar">
+          <span class="dot on"></span>
+          <span class="lt">自动接管</span>
+          <span class="livepath">web/mlive.log</span>
+          <span class="acts">
+            <button class="ghost on">更换检测日志<span class="caret">▴</span></button>
+            <button class="ghost dim2">停止检测</button>
+          </span>
+        </div>
+        <div class="switcher">
+          <div class="sw-head">当前工作区的日志文件<span class="sub">0 个</span></div>
+          <div class="sw-note">刚才那个文件不在了（可能被轮转或删掉）。重新检测一次，或者手动选一个。</div>
+          <div class="sw-foot">
+            <button>重新检测</button>
+            <span class="sp"></span>
+            <button>浏览其他文件…</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="tagline"><b>切换器里一个都没有</b>：说明原路径失效，不要留空白列表。</div>
+  </div>
+
+</div>
+
+<script>
+  // 截图辅助：?s=1/2/3 只显示对应段落
+  (function () {
+    var n = new URLSearchParams(location.search).get("s");
+    if (!n) { return; }
+    var kids = [].slice.call(document.body.children).filter(function (e) {
+      return e.tagName === "H2" || e.classList.contains("row");
+    });
+    kids.forEach(function (e, i) {
+      if (Math.floor(i / 2) + 1 !== Number(n)) { e.style.display = "none"; }
+    });
+  })();
+</script>
+</body>
+</html>

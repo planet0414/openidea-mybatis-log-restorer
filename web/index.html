@@ -1,0 +1,1702 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MyBatis Log Restorer</title>
+<style>
+  :root {
+    --bg: var(--openidea-bg, #1e1f22);
+    --bg-elevated: var(--openidea-bg-elevated, #2b2d30);
+    --bg-hover: var(--openidea-bg-hover, #35373b);
+    --bg-selected: var(--openidea-bg-selected, #2e436e);
+    --bg-input: var(--openidea-bg-input, #1e1f22);
+    --fg: var(--openidea-fg, #dfe1e5);
+    --fg-strong: var(--openidea-fg-strong, #ffffff);
+    --fg-muted: var(--openidea-fg-muted, #9da0a8);
+    --border: var(--openidea-border, #393b40);
+    --link: var(--openidea-link, #6daafc);
+    --accent: var(--openidea-accent, #3574f0);
+    --on-accent: var(--openidea-fg-on-accent, #ffffff);
+    --danger: var(--openidea-danger, #f75464);
+    --warning: var(--openidea-warning, #e6a23c);
+    --success: var(--openidea-success, #4caf7d);
+    --info: var(--openidea-info, #6daafc);
+    --mono: var(--openidea-font-mono, "JetBrains Mono", Consolas, "Courier New", monospace);
+    --ui: var(--openidea-font-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif);
+    --radius: 8px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: transparent;
+    color: var(--fg);
+    font-family: var(--ui);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  button {
+    font-family: inherit;
+    font-size: 12px;
+    color: var(--fg);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 10px;
+    cursor: pointer;
+    transition: background .12s ease, border-color .12s ease, color .12s ease;
+    white-space: nowrap;
+  }
+  button:hover { background: var(--bg-hover); }
+  button:active { transform: translateY(.5px); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.primary {
+    background: var(--accent);
+    border-color: transparent;
+    color: var(--on-accent);
+    font-weight: 600;
+  }
+  button.primary:hover { filter: brightness(1.08); }
+  button.ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--fg-muted);
+  }
+  button.ghost:hover { background: var(--bg-hover); color: var(--fg); }
+  button.mini {
+    padding: 2px 7px;
+    font-size: 11px;
+    border-radius: 5px;
+  }
+  button[disabled] { opacity: .45; cursor: default; }
+
+  /* ---------- header ---------- */
+  .header {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 12px 8px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-elevated);
+    flex: 0 0 auto;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .brand-mark {
+    width: 22px; height: 22px; border-radius: 6px;
+    display: grid; place-items: center;
+    background: linear-gradient(135deg, #4f8df7, #7d5cf6);
+    color: #fff; font-size: 11px; font-weight: 700; flex: 0 0 auto;
+  }
+  .brand-text { min-width: 0; }
+  .brand-title {
+    display: flex; align-items: baseline; gap: 6px;
+    font-size: 12.5px; font-weight: 600; color: var(--fg-strong);
+    letter-spacing: .2px;
+    min-width: 0;
+  }
+  /* 版本号跟着标题走，不占副标题那行的位置。 */
+  .ver {
+    flex: 0 0 auto;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    line-height: 13px;
+    padding: 0 4px;
+    border-radius: 4px;
+    color: var(--fg-muted);
+    background: rgba(255, 255, 255, .05);
+    letter-spacing: 0;
+  }
+  .ver:empty { display: none; }
+  .brand-sub {
+    font-size: 11px; color: var(--fg-muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .header-actions { margin-left: auto; display: flex; gap: 4px; }
+
+  /* ---------- tabs ---------- */
+  .tabs {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    padding: 0 8px;
+    background: var(--bg-elevated);
+    border-bottom: 1px solid var(--border);
+    flex: 0 0 auto;
+  }
+  .tab {
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    padding: 7px 10px 5px;
+    font-size: 12px;
+    color: var(--fg-muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tab:hover { background: transparent; color: var(--fg); }
+  .tab.active {
+    color: var(--fg-strong);
+    border-bottom-color: var(--accent);
+    font-weight: 600;
+  }
+  .tab .num {
+    font-family: var(--mono);
+    font-size: 10px;
+    line-height: 15px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--bg-hover);
+    color: var(--fg-muted);
+    font-weight: 500;
+  }
+  .tab.active .num { background: rgba(53,116,240,.28); color: var(--fg-strong); }
+
+  /* 每个页签一整列，只有一个是可见的 */
+  .pane {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ---------- live bar ---------- */
+  /* 状态条外层：给切换器当定位容器，z-index 保证浮层压在结果列表上。 */
+  .lb {
+    position: relative;
+    z-index: 5;
+    flex: 0 0 auto;
+  }
+  .livebar {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-elevated);
+    font-size: 11.5px;
+    color: var(--fg-muted);
+  }
+  .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--fg-muted);
+    flex: 0 0 auto;
+  }
+  .dot.on {
+    background: var(--success);
+    box-shadow: 0 0 0 3px rgba(76, 175, 125, .18);
+    animation: pulse 1.8s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 0 2px rgba(76,175,125,.10); }
+    50% { box-shadow: 0 0 0 5px rgba(76,175,125,.04); }
+  }
+  .livepath {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    /* 按钮文案变长后，路径要能先被压缩，否则窄面板会把按钮挤出去。 */
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 52%;
+  }
+  /* 停掉之后还显示上次的文件名，但压暗，避免看起来还在监听。 */
+  .livepath.off { color: var(--fg-muted); opacity: .8; }
+  /* 状态文字要能被压缩，否则右侧按钮会被挤出面板。 */
+  .livebar #livetext {
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .livebar-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+  }
+  /* 按钮文案变长后要能压缩状态文字，否则会挤出面板。 */
+  .livebar-actions button { flex: 0 0 auto; }
+  #btn-swap.open {
+    background: var(--bg-hover);
+    border-color: var(--accent);
+    color: var(--fg);
+  }
+
+  /* ---------- 切换日志文件 ---------- */
+  .switcher {
+    position: absolute;
+    top: 100%;
+    left: 8px;
+    right: 8px;
+    margin-top: 4px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .5);
+    overflow: hidden;
+    z-index: 30;
+  }
+  .sw-head {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 7px 10px;
+    font-size: 11px;
+    color: var(--fg);
+    border-bottom: 1px solid var(--border);
+  }
+  .sw-head .sub { margin-left: auto; font-size: 10px; color: var(--fg-muted); }
+  .sw-list { max-height: 260px; overflow-y: auto; }
+  .sw-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    width: 100%;
+    padding: 6px 10px;
+    background: transparent;
+    border: 0;
+    border-left: 2px solid transparent;
+    border-radius: 0;
+    text-align: left;
+    color: var(--fg);
+    cursor: pointer;
+  }
+  .sw-row + .sw-row { border-top: 1px solid var(--border); }
+  .sw-row:hover { background: var(--bg-hover); border-left-color: var(--accent); }
+  .sw-row.cur { background: rgba(53, 116, 240, .13); border-left-color: var(--accent); }
+  .sw-chk {
+    width: 12px;
+    flex: 0 0 auto;
+    color: var(--accent);
+    font-size: 10px;
+    line-height: 16px;
+    text-align: center;
+  }
+  .sw-main { flex: 1 1 auto; min-width: 0; }
+  .sw-nm {
+    display: block;
+    font-family: var(--mono);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sw-sub {
+    display: block;
+    margin-top: 1px;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sw-pill {
+    flex: 0 0 auto;
+    margin-top: 2px;
+    font-size: 9px;
+    line-height: 13px;
+    padding: 0 4px;
+    border-radius: 6px;
+    border: 0;
+  }
+  .sw-pill.on { color: #6dbc93; background: rgba(76, 175, 125, .10); }
+  .sw-pill.sql { color: #7fb6f7; background: rgba(89, 166, 255, .09); }
+  .sw-pill.none { color: var(--fg-muted); background: rgba(255, 255, 255, .045); }
+  .sw-pill.last { color: var(--fg); background: rgba(255, 255, 255, .075); }
+  .sw-row.last { background: rgba(53, 116, 240, .06); }
+  .sw-note {
+    padding: 8px 10px 9px;
+    font-size: 10.5px;
+    color: var(--fg-muted);
+    line-height: 1.6;
+  }
+  .sw-foot {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .sw-foot .spacer { margin-left: auto; }
+
+  /* ---------- composer ---------- */
+  .composer {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .input-wrap { position: relative; }
+  .input-hint {
+    font-size: 11px;
+    color: var(--fg-muted);
+    margin-bottom: 4px;
+    line-height: 1.4;
+  }
+  .input-hint b { color: var(--fg); font-weight: 600; }
+  textarea {
+    width: 100%;
+    min-height: 92px;
+    max-height: 220px;
+    resize: vertical;
+    padding: 8px 9px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--fg);
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    outline: none;
+  }
+  textarea::placeholder { color: var(--fg-muted); opacity: .75; }
+  textarea:focus { border-color: var(--accent); }
+  .composer-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .kbd {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--fg-muted);
+    border: 1px solid var(--border);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    padding: 0 4px;
+  }
+  .spacer { flex: 1; }
+
+  /* ---------- body ---------- */
+  .body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .body::-webkit-scrollbar { width: 10px; }
+  .body::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 6px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  .toolbar-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--fg-muted);
+  }
+  /* 计数不能被压成竖排，「复制全部」也要留在同一行。 */
+  .toolbar-line #summary-live,
+  .toolbar-line #summary-manual {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .count-pill {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .count-pill.warn { background: rgba(230,162,60,.16); color: var(--warning); }
+
+  /* ---------- search ---------- */
+  .search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 0 1 260px;
+    min-width: 84px;
+  }
+  .search input {
+    width: 100%;
+    height: 22px;
+    padding: 0 20px 0 22px;
+    font-family: var(--ui);
+    font-size: 11.5px;
+    color: var(--fg);
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    outline: none;
+  }
+  .search input::placeholder { color: var(--fg-muted); opacity: .8; }
+  .search input:focus { border-color: var(--accent); }
+  .search .icon {
+    position: absolute;
+    left: 6px;
+    width: 12px; height: 12px;
+    pointer-events: none;
+    opacity: .55;
+  }
+  .search .clear {
+    position: absolute;
+    right: 3px;
+    width: 16px; height: 16px;
+    padding: 0;
+    line-height: 1;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .search .clear:hover { background: var(--bg-hover); color: var(--fg); }
+
+  /* ---------- result cards ---------- */
+  .card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-elevated);
+    overflow: hidden;
+    animation: rise .16s ease both;
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(3px); }
+    to { opacity: 1; transform: none; }
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg-elevated) 70%, var(--bg-hover));
+  }
+  .badge {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .4px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+  }
+  .badge.SELECT { color: #59a6ff; background: rgba(89,166,255,.14); border-color: rgba(89,166,255,.28); }
+  .badge.INSERT { color: #3fbf87; background: rgba(63,191,135,.14); border-color: rgba(63,191,135,.28); }
+  .badge.UPDATE { color: #e0a33c; background: rgba(224,163,60,.14); border-color: rgba(224,163,60,.28); }
+  .badge.DELETE { color: #f0687a; background: rgba(240,104,122,.14); border-color: rgba(240,104,122,.28); }
+  .badge.SQL { color: var(--fg-muted); background: var(--bg-hover); border-color: var(--border); }
+  .ts {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--fg-muted);
+    flex: 0 0 auto;
+    white-space: nowrap;
+    max-width: 46%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .logger {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .meta {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--fg-muted);
+    flex: 0 0 auto;
+  }
+  .meta .rows { color: var(--success); }
+  .meta .updates { color: var(--warning); }
+
+  /* 只作用于 SQL 代码块：标签用的是 <span class="sw-pill sql">，
+     不能让它吃到这里的 padding / 字号，否则标签会被撑成一块面板。 */
+  pre.sql {
+    margin: 0;
+    padding: 9px 10px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--fg);
+    tab-size: 2;
+  }
+  pre.sql .k { color: #cf8ef4; font-weight: 600; }
+  pre.sql .s { color: #6fbf73; }
+  pre.sql .n { color: #56a8f5; }
+  pre.sql .c { color: var(--fg-muted); font-style: italic; }
+  pre.sql .q { color: #d7a95c; }
+
+  .card-foot {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-top: 1px dashed var(--border);
+    font-size: 11px;
+    color: var(--fg-muted);
+  }
+  .card-foot .warn-text { color: var(--warning); }
+
+  /* ---------- params ---------- */
+  .params {
+    border-top: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    max-height: 190px;
+    overflow: auto;
+  }
+  .params table { width: 100%; border-collapse: collapse; }
+  .params th, .params td {
+    text-align: left;
+    padding: 3px 8px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 220px;
+  }
+  .params th {
+    position: sticky; top: 0;
+    background: var(--bg-elevated);
+    color: var(--fg-muted);
+    font-weight: 500;
+  }
+  .params td.idx { color: var(--fg-muted); width: 26px; }
+  .params td.ty { color: var(--info); }
+  .params td.out { color: var(--success); }
+  .hidden { display: none !important; }
+
+  /* ---------- empty / history ---------- */
+  .empty {
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+    padding: 18px 14px;
+    text-align: center;
+    color: var(--fg-muted);
+  }
+  .empty-title { color: var(--fg); font-weight: 600; margin-bottom: 4px; }
+  .empty p { margin: 6px 0; font-size: 12px; }
+  .empty code {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .sample {
+    margin-top: 10px;
+    display: inline-block;
+    text-align: left;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--fg-muted);
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 9px;
+    white-space: pre;
+    overflow-x: auto;
+    max-width: 100%;
+    cursor: pointer;
+  }
+  .sample:hover { color: var(--fg); border-color: var(--accent); }
+
+  /* ---------- 自动检测：候选 / 诊断 ---------- */
+  /* flex 子项默认 min-width:auto，长代码行会把整列撑宽，必须压住。 */
+  .body > * { min-width: 0; }
+  .empty { min-width: 0; }
+  .empty.left { text-align: left; padding: 14px 13px; }
+  .empty.left p { line-height: 1.75; }
+  .checks { margin: 2px 0 10px; font-size: 12px; line-height: 1.95; }
+  .chk { display: flex; gap: 7px; align-items: baseline; }
+  .chk .m { flex: 0 0 auto; font-size: 11px; }
+  .chk.bad .m { color: var(--danger); }
+  .chk.good .m { color: var(--success); }
+  .chk span.t { min-width: 0; word-break: break-word; }
+  .empty .pre {
+    margin: 8px 0 0;
+    padding: 8px 10px;
+    text-align: left;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    line-height: 1.8;
+    color: var(--fg);
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    white-space: pre;
+    overflow-x: auto;
+    max-width: 100%;
+  }
+  .btnrow { display: flex; gap: 7px; margin-top: 10px; flex-wrap: wrap; }
+
+  .cands { padding: 4px 0 0; overflow-y: auto; flex: 1 1 auto; }
+  .cands-hint {
+    padding: 8px 12px 6px;
+    font-size: 11px;
+    color: var(--fg-muted);
+    line-height: 1.6;
+  }
+  .cand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 12px;
+    font-size: 11.5px;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    border-left: 2px solid transparent;
+    border-radius: 0;
+    color: var(--fg);
+    cursor: pointer;
+  }
+  .cand:hover { background: var(--bg-hover); border-left-color: var(--accent); }
+  .cand + .cand { border-top: 1px solid var(--border); }
+  .cand .nm {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: var(--mono);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cand .sz { flex: 0 0 auto; font-family: var(--mono); font-size: 10px; color: var(--fg-muted); }
+  .cand .wh { flex: 0 0 auto; font-size: 10px; color: var(--fg-muted); width: 58px; text-align: right; }
+  .tag {
+    flex: 0 0 auto;
+    font-size: 9px;
+    line-height: 13px;
+    padding: 0 4px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+  }
+  .tag.ok { color: #6dbc93; background: rgba(76,175,125,.10); }
+  .tag.dim { color: var(--fg-muted); background: rgba(255,255,255,.045); }
+
+  .sk { margin: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; }
+  .sk i {
+    display: block;
+    height: 8px;
+    border-radius: 4px;
+    background: var(--bg-hover);
+    margin-bottom: 7px;
+    animation: breathe 1.4s ease-in-out infinite;
+  }
+  .sk i:last-child { margin-bottom: 0; }
+  .sk i.h { width: 42%; height: 7px; }
+  .sk i.a { width: 88%; }
+  .sk i.b { width: 64%; }
+  @keyframes breathe { 0%, 100% { opacity: .45; } 50% { opacity: .9; } }
+
+  .history { flex: 0 0 auto; }
+  .history-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--fg-muted);
+    margin-bottom: 5px;
+  }
+  .history-list { display: flex; flex-direction: column; gap: 3px; }
+  .history-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 7px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--fg-muted);
+    text-align: left;
+    background: transparent;
+    width: 100%;
+  }
+  .history-item:hover { background: var(--bg-hover); border-color: var(--border); color: var(--fg); }
+  .history-item .t { color: var(--fg-muted); flex: 0 0 auto; }
+  .history-item .s {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--fg);
+  }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%) translateY(8px);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--success);
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: 11.5px;
+    color: var(--fg);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .18s ease, transform .18s ease;
+    box-shadow: 0 6px 20px rgba(0,0,0,.35);
+    max-width: 84%;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .toast.err { border-left-color: var(--danger); }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      <div class="brand-mark">SQL</div>
+      <div class="brand-text">
+        <div class="brand-title">MyBatis Log Restorer<span class="ver" id="version"></span></div>
+        <div class="brand-sub" id="subtitle">Preparing + Parameters → 可执行 SQL</div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button class="ghost" id="btn-settings" title="打开插件设置">设置</button>
+      <button class="ghost" id="btn-clear" title="清空面板与历史">清空</button>
+    </div>
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab active" data-tab="live" role="tab" aria-selected="true">
+      日志检测 SQL<span class="num hidden" id="num-live">0</span>
+    </button>
+    <button class="tab" data-tab="manual" role="tab" aria-selected="false">
+      输入转换<span class="num hidden" id="num-manual">0</span>
+    </button>
+  </div>
+
+  <!-- 页签一：监听日志文件，实时出 SQL -->
+  <div class="pane" id="pane-live">
+    <div class="lb">
+      <div class="livebar">
+        <span class="dot" id="livedot"></span>
+        <span id="livetext">实时监听未开启</span>
+        <span class="livepath" id="livepath"></span>
+        <span class="livebar-actions">
+          <button class="mini hidden" id="btn-redetect" title="重新查找日志文件">重新检测</button>
+          <button class="mini hidden" id="btn-swap" title="在当前工作区检测到的日志之间切换">更换检测日志</button>
+          <button class="mini" id="btn-watch" title="Alt+Shift+L">开始检测</button>
+          <button class="mini hidden" id="btn-unwatch" title="停止监听当前日志">停止检测</button>
+        </span>
+      </div>
+      <!-- 就地切换日志文件：点「更换检测日志」展开，不弹系统文件框 -->
+      <div class="switcher hidden" id="switcher"></div>
+    </div>
+
+    <div class="body" id="body-live">
+      <div class="toolbar-line hidden" id="toolbar-live">
+        <span class="search">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+            <circle cx="7" cy="7" r="4.4"></circle><path d="M10.4 10.4 L14 14"></path>
+          </svg>
+          <input id="search-live" type="text" spellcheck="false" placeholder="搜索 SQL / 表名 / 参数" />
+          <button class="clear hidden" id="search-clear-live" title="清除搜索">&times;</button>
+        </span>
+        <span id="summary-live"></span>
+        <span class="spacer"></span>
+        <button class="mini" data-copy-all="live">复制全部</button>
+      </div>
+
+      <div id="results-live"></div>
+      <div id="cands-live" class="cands hidden"></div>
+
+      <div class="empty hidden" id="empty-live"></div>
+    </div>
+  </div>
+
+  <!-- 页签二：手工输入 / 粘贴 / 选区 -->
+  <div class="pane hidden" id="pane-manual">
+    <div class="composer">
+      <div class="input-wrap">
+        <div class="input-hint">把 <b>Preparing</b> / <b>Parameters</b> 两行日志粘进来，点击还原 SQL</div>
+        <textarea id="input" spellcheck="false"></textarea>
+      </div>
+      <div class="composer-row">
+        <button class="primary" id="btn-restore">还原 SQL</button>
+        <span class="spacer"></span>
+        <span class="kbd">Ctrl</span><span class="kbd">&crarr;</span>
+        <span id="cap-hint" style="font-size:11px;color:var(--fg-muted)"></span>
+      </div>
+    </div>
+
+    <div class="body" id="body-manual">
+      <div class="toolbar-line hidden" id="toolbar-manual">
+        <span class="search">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+            <circle cx="7" cy="7" r="4.4"></circle><path d="M10.4 10.4 L14 14"></path>
+          </svg>
+          <input id="search-manual" type="text" spellcheck="false" placeholder="搜索 SQL / 表名 / 参数" />
+          <button class="clear hidden" id="search-clear-manual" title="清除搜索">&times;</button>
+        </span>
+        <span id="summary-manual"></span>
+        <span class="spacer"></span>
+        <button class="mini" data-copy-all="manual">复制全部</button>
+      </div>
+
+      <div id="results-manual"></div>
+
+      <div class="empty" id="empty-manual">
+        <div class="empty-title">还没有还原结果</div>
+        <p>把 MyBatis 控制台日志粘到上面，或选中日志后按 <b>Alt+Shift+M</b>。</p>
+        <div class="sample" id="sample">==&gt;  Preparing: SELECT id, name FROM user WHERE id = ? AND status = ?
+==&gt; Parameters: 123(Long), 1(Integer)
+&lt;==      Total: 1</div>
+      </div>
+
+      <div class="history hidden" id="history">
+        <div class="history-head">
+          <span>历史记录</span>
+          <span class="spacer"></span>
+          <button class="ghost mini" id="btn-history-clear">清除</button>
+        </div>
+        <div class="history-list" id="history-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var host = window.openidea || null;
+  // 两个页签各自一份数据：live = 日志检测，manual = 输入转换。
+  var state = {
+    tab: "live",
+    config: null,
+    live: {
+      records: [], orphan: 0, path: "", watching: false, query: "",
+      auto: false, candidates: null, checks: null, probing: false, autoDetect: true, justStopped: false,
+      swOpen: false
+    },
+    manual: { records: [], orphan: 0, source: "", query: "" },
+    history: []
+  };
+  var lastCopyText = "";
+  /// 用户手动点过页签后，不要再被自动切页签打断。
+  var tabTouched = false;
+
+  function $(id) { return document.getElementById(id); }
+
+  function paneState(name) { return name === "live" ? state.live : state.manual; }
+  function idOf(name, suffix) { return suffix + "-" + name; }
+
+  function post(msg) {
+    if (!host || typeof host.postMessage !== "function") { return; }
+    try { host.postMessage(JSON.stringify(msg)); } catch (e) { /* 宿主未就绪 */ }
+  }
+
+  function toast(text, isError) {
+    var el = $("toast");
+    el.textContent = text;
+    el.className = "toast show" + (isError ? " err" : "");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { el.className = "toast"; }, 1800);
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  var KEYWORDS = ("select from where and or not in is null like between order by group having limit offset " +
+    "insert into values update set delete join left right inner outer on as distinct count sum avg max min " +
+    "case when then else end asc desc union all exists true false replace show").split(" ");
+
+  // 轻量 SQL 高亮：先转义，再把片段换成私有区占位符，最后一次性替换成 span。
+  // 用占位符是为了避免关键字正则命中已经包好的字符串 / 注释内容。
+  function highlight(sql) {
+    var stash = [];
+    function hold(cls, text) {
+      stash.push('<span class="' + cls + '">' + text + "</span>");
+      return String.fromCharCode(0xE000 + stash.length - 1);
+    }
+    var text = escapeHtml(sql);
+    text = text.replace(/(--[^\n]*|\/\*[\s\S]*?\*\/)/g, function (m) { return hold("c", m); });
+    text = text.replace(/'(?:[^']|'')*'/g, function (m) { return hold("s", m); });
+    text = text.replace(/"(?:[^"]|"")*"/g, function (m) { return hold("q", m); });
+    text = text.replace(/\b\d+(?:\.\d+)?\b/g, function (m) { return hold("n", m); });
+    text = text.replace(/\b[A-Za-z_][A-Za-z0-9_]*\b/g, function (m) {
+      return KEYWORDS.indexOf(m.toLowerCase()) >= 0 ? hold("k", m) : m;
+    });
+    text = text.replace(/[\uE000-\uF8FF]/g, function (ch) {
+      return stash[ch.charCodeAt(0) - 0xE000] || ch;
+    });
+    return text;
+  }
+
+  function fmtMeta(r) {
+    var bits = [];
+    if (r.rows !== null && r.rows !== undefined) { bits.push('<span class="rows">' + r.rows + " 行</span>"); }
+    if (r.updates !== null && r.updates !== undefined) { bits.push('<span class="updates">' + r.updates + " 影响</span>"); }
+    return bits.join("");
+  }
+
+  function renderRecord(r, index, pane) {
+    var wrap = document.createElement("div");
+    wrap.className = "card";
+
+    var head = document.createElement("div");
+    head.className = "card-head";
+    head.innerHTML =
+      '<span class="badge ' + r.kind + '">' + r.kind + "</span>" +
+      (r.time ? '<span class="ts" title="' + escapeHtml(r.time) + '">' + escapeHtml(r.time) + "</span>" : "") +
+      '<span class="logger" title="' + escapeHtml(r.logger || "") + '">' + escapeHtml(r.logger || "unknown logger") + "</span>" +
+      '<span class="meta">' + fmtMeta(r) +
+      '<button class="mini" data-act="copy" data-pane="' + pane + '" data-i="' + index + '">复制</button>' +
+      (r.params && r.params.length ? '<button class="mini" data-act="params" data-pane="' + pane + '" data-i="' + index + '">参数 ' + r.params.length + "</button>" : "") +
+      "</span>";
+
+    var sql = document.createElement("pre");
+    sql.className = "sql";
+    sql.innerHTML = highlight(r.sql);
+
+    wrap.appendChild(head);
+    wrap.appendChild(sql);
+
+    if (r.warnings && r.warnings.length) {
+      var foot = document.createElement("div");
+      foot.className = "card-foot";
+      foot.innerHTML = '<span class="warn-text">⚠ ' + escapeHtml(r.warnings.join("；")) + "</span>";
+      wrap.appendChild(foot);
+    }
+
+    if (r.params && r.params.length) {
+      var box = document.createElement("div");
+      box.className = "params hidden";
+      var rows = r.params.map(function (p, i) {
+        return "<tr><td class='idx'>" + (i + 1) + "</td><td title='" + escapeHtml(p.raw) + "'>" + escapeHtml(p.raw) +
+          "</td><td class='ty'>" + escapeHtml(p.ty || "-") + "</td><td class='out' title='" +
+          escapeHtml(p.rendered) + "'>" + escapeHtml(p.rendered) + "</td></tr>";
+      }).join("");
+      box.innerHTML = "<table><thead><tr><th class='idx'>#</th><th>原始值</th><th>类型</th><th>回填</th></tr></thead><tbody>" +
+        rows + "</tbody></table>";
+      wrap.appendChild(box);
+    }
+
+    return wrap;
+  }
+
+  // ---------- 搜索 ----------
+  // 匹配范围：SQL 正文、日志类名、类型、时间、参数原值与回填值。
+  function haystack(r) {
+    var parts = [r.kind || "", r.time || "", r.logger || "", r.sql || ""];
+    (r.params || []).forEach(function (p) {
+      parts.push(p.raw || "", p.rendered || "");
+    });
+    return parts.join("\n").toLowerCase();
+  }
+
+  function visibleRecords(name) {
+    var s = paneState(name);
+    var q = (s.query || "").trim().toLowerCase();
+    if (!q) { return s.records; }
+    return s.records.filter(function (r) { return haystack(r).indexOf(q) >= 0; });
+  }
+
+  // ---------- 渲染 ----------
+  function renderPane(name) {
+    var s = paneState(name);
+    var shown = visibleRecords(name);
+    var box = $(idOf(name, "results"));
+    var scroller = $(idOf(name, "body"));
+    var top = scroller.scrollTop;
+    box.innerHTML = "";
+    shown.forEach(function (r) { box.appendChild(renderRecord(r, s.records.indexOf(r), name)); });
+
+    var has = s.records.length > 0;
+    var filtering = !!(s.query || "").trim();
+    $(idOf(name, "empty")).classList.toggle("hidden", has);
+    $(idOf(name, "toolbar")).classList.toggle("hidden", !has);
+
+    if (has && shown.length === 0) {
+      var miss = document.createElement("div");
+      miss.className = "empty";
+      miss.innerHTML = '<div class="empty-title">没有匹配的 SQL</div>' +
+        "<p>「" + escapeHtml((s.query || "").trim()) + "」在 " + s.records.length +
+        " 条结果里没有命中，换个关键字试试。</p>";
+      box.appendChild(miss);
+    }
+
+    if (has) {
+      var source = filtering ? shown : s.records;
+      var kinds = {};
+      source.forEach(function (r) { kinds[r.kind] = (kinds[r.kind] || 0) + 1; });
+      var parts = Object.keys(kinds).map(function (k) { return k + " " + kinds[k]; }).join(" · ");
+      var count = filtering ? shown.length + " / " + s.records.length : String(s.records.length);
+      // 类型分布塞进 title：侧边栏太窄，放在行内会把「复制全部」挤到第二行。
+      var summary = $(idOf(name, "summary"));
+      summary.innerHTML = '<span class="count-pill' + (filtering ? " warn" : "") + '">' +
+        count + " 条</span>" +
+        (s.orphan ? ' <span class="count-pill warn">' + s.orphan + " 条缺参数</span>" : "");
+      summary.title = parts;
+    }
+
+    // 搜索框的清除按钮
+    var clearBtn = $(idOf(name, "search-clear"));
+    if (clearBtn) { clearBtn.classList.toggle("hidden", !filtering); }
+
+    // 页签角标
+    var num = $(idOf(name, "num"));
+    num.textContent = s.records.length;
+    num.classList.toggle("hidden", !has);
+
+    scroller.scrollTop = top;
+    if (name === "live") { renderLiveExtras(); }
+  }
+
+  // ---------- 自动检测的几种形态 ----------
+  var CONFIG_SNIPPET = "logging:\n  file:\n    name: logs/app.log\n  level:\n    # 换成你自己的 mapper 包\n    com.example.mapper: debug\n";
+
+  function baseName(p) { return String(p || "").split(/[\\/]/).pop(); }
+
+  function fmtSize(n) {
+    n = Number(n) || 0;
+    if (n >= 1048576) { return (n / 1048576).toFixed(1) + " MB"; }
+    if (n >= 1024) { return Math.round(n / 1024) + " KB"; }
+    return n + " B";
+  }
+
+  function relTime(sec) {
+    sec = Number(sec) || 0;
+    if (!sec) { return ""; }
+    var d = Math.floor(Date.now() / 1000) - sec;
+    if (d < 0) { return "刚刚"; }
+    if (d < 60) { return "刚刚"; }
+    if (d < 3600) { return Math.floor(d / 60) + " 分钟前"; }
+    if (d < 86400) { return Math.floor(d / 3600) + " 小时前"; }
+    if (d < 86400 * 7) { return Math.floor(d / 86400) + " 天前"; }
+    return new Date(sec * 1000).toLocaleDateString();
+  }
+
+  function htmlCands(list) {
+    var rows = list.map(function (c) {
+      var tag = c.hasSql
+        ? '<span class="tag ok">有 SQL</span>'
+        : '<span class="tag dim">无 SQL</span>';
+      return '<button class="cand" data-cand="' + escapeHtml(c.readAs || c.path) + '">' +
+        '<span class="nm" title="' + escapeHtml(c.path) + '">' + escapeHtml(c.path) + "</span>" +
+        '<span class="sz">' + fmtSize(c.size) + "</span>" +
+        '<span class="wh">' + relTime(c.modified) + "</span>" + tag + "</button>";
+    }).join("");
+    return '<div class="cands-hint">当前工作区检测到 ' + list.length +
+      " 个日志文件，选择一个开始监听</div>" + rows +
+      '<div class="btnrow" style="padding:10px 12px 6px">' +
+      '<button class="mini" data-act="pick-file">浏览其他文件…</button></div>';
+  }
+
+  function htmlDiag(checks) {
+    var rows = (checks || []).map(function (c) {
+      return '<div class="chk ' + (c.ok ? "good" : "bad") + '">' +
+        '<span class="m">' + (c.ok ? "✓" : "✕") + "</span>" +
+        '<span class="t">' + escapeHtml(c.label) + "</span></div>";
+    }).join("");
+    return '<div class="empty-title">没有找到日志文件</div>' +
+      '<div class="checks">' + rows + "</div>" +
+      "<p>最常见的原因：日志只输出到控制台。加这几行就能落盘：</p>" +
+      '<pre class="pre">' + escapeHtml(CONFIG_SNIPPET) + "</pre>" +
+      '<div class="btnrow">' +
+      '<button class="primary mini" data-act="copy-config">复制这段配置</button>' +
+      '<button class="mini" data-act="pick-file">选择文件…</button>' +
+      "</div>";
+  }
+
+  function htmlWatchingEmpty() {
+    return '<div class="empty-title">文件在动，但还没有 MyBatis 日志</div>' +
+      "<p>正在读 <code>" + escapeHtml(baseName(state.live.path)) + "</code>，还没遇到 <code>Preparing:</code> 行。</p>" +
+      '<p style="margin-top:9px">按顺序查这三处：</p>' +
+      "<p>1. mapper 包的日志级别是不是 <code>debug</code><br>" +
+      "2. 服务是不是刚启动，还没有请求进来<br>" +
+      "3. 日志是不是滚到别的文件了</p>" +
+      '<div class="btnrow">' +
+      '<button class="primary mini" data-act="copy-config">复制日志配置</button>' +
+      '<button class="mini" data-act="pick-file">更换检测日志</button>' +
+      "</div>";
+  }
+
+  function htmlFirstRun() {
+    return '<div class="empty-title">还没有监听到 SQL</div>' +
+      "<p>插件会自动找 Java 服务的日志文件；找不到就点上面「开始检测」自己选一个。</p>" +
+      "<p>日志要先落到文件：logback 里加一个 RollingFileAppender，或 <code>logging.file.name</code>。</p>";
+  }
+
+  function htmlSkeleton() {
+    return '<div class="sk"><i class="h"></i><i class="a"></i><i class="b"></i></div>' +
+      '<div class="sk"><i class="h"></i><i class="a"></i><i class="b"></i></div>';
+  }
+
+  /// 没有结果时决定空态里放什么：探测中 / 候选 / 诊断 / 首次。
+  function renderLiveExtras() {
+    var s = state.live;
+    var empty = $("empty-live");
+    var cands = $("cands-live");
+
+    if (s.records.length > 0) {
+      cands.classList.add("hidden");
+      empty.classList.add("hidden");
+      return;
+    }
+    if (s.watching) {
+      cands.classList.add("hidden");
+      empty.className = "empty left";
+      empty.innerHTML = htmlWatchingEmpty();
+      return;
+    }
+    if (s.probing) {
+      cands.classList.add("hidden");
+      empty.className = "empty left";
+      empty.innerHTML = htmlSkeleton();
+      return;
+    }
+    if (s.candidates && s.candidates.length) {
+      empty.classList.add("hidden");
+      cands.className = "cands";
+      cands.innerHTML = htmlCands(s.candidates);
+      return;
+    }
+    cands.classList.add("hidden");
+    empty.className = "empty left";
+    empty.innerHTML = s.checks ? htmlDiag(s.checks) : htmlFirstRun();
+  }
+
+  function renderLiveBar() {
+    var s = state.live;
+    var on = s.watching;
+    var cands = s.candidates || [];
+
+    $("livedot").className = on ? "dot on" : "dot";
+    var text = "实时监听未开启";
+    if (on) {
+      text = s.auto ? "自动接管" : "实时监听中";
+    } else if (s.justStopped) {
+      text = "已停止检测";
+    } else if (s.probing) {
+      text = "正在查找日志文件…";
+    } else if (cands.length) {
+      text = "检测到 " + cands.length + " 个日志文件";
+    } else if (s.checks) {
+      text = "没有找到日志文件";
+    }
+    $("livetext").textContent = text;
+
+    var path = $("livepath");
+    // 停掉之后仍留着上次的文件名，否则用户看不出刚停的是哪个。
+    path.textContent = s.path ? baseName(s.path) : "";
+    path.title = s.path || "";
+    path.classList.toggle("off", !on);
+
+    // 停掉后不是死路：能直接续听（开始检测），也能换成别的文件（更换检测日志）。
+    $("btn-watch").classList.toggle("hidden", on || s.probing);
+    $("btn-watch").textContent = s.justStopped ? "开始检测" : "开始监听";
+    $("btn-swap").classList.toggle("hidden",
+      !(on || s.justStopped || (cands.length > 0 && s.records.length > 0)));
+    $("btn-unwatch").classList.toggle("hidden", !on);
+    $("btn-redetect").classList.toggle("hidden", !(s.checks && !on && cands.length === 0 && !s.justStopped));
+    renderSwitcher();
+  }
+
+  /// 路径比较：Windows 反斜杠、大小写都不该影响「是不是同一个文件」。
+  function samePath(a, b) {
+    if (!a || !b) { return false; }
+    return a.replace(/\\/g, "/").toLowerCase() === b.replace(/\\/g, "/").toLowerCase();
+  }
+
+  function isArchive(name) { return /\.(gz|zip|tar|bz2|7z)$/i.test(name || ""); }
+
+  /// 切换器：列出当前工作区探测到的日志，点一行直接接管。
+  function renderSwitcher() {
+    var s = state.live;
+    var box = $("switcher");
+    var btn = $("btn-swap");
+    if (!s.swOpen) {
+      box.classList.add("hidden");
+      btn.classList.remove("open");
+      return;
+    }
+    var list = s.candidates || [];
+    var rows = "";
+    if (list.length) {
+      rows = '<div class="sw-list">' + list.map(function (c) {
+        var key = c.readAs || c.path;
+        var same = samePath(s.path, key) || samePath(s.path, c.path);
+        // 停掉之后没有「监听中」，但要看得出上次用的是哪个。
+        var cur = s.watching && same;
+        var last = !s.watching && same;
+        var pill = cur
+          ? '<span class="sw-pill on">监听中</span>'
+          : last
+            ? '<span class="sw-pill last">上次监听</span>'
+            : c.hasSql
+              ? '<span class="sw-pill sql">有 SQL</span>'
+              : isArchive(c.path)
+                ? '<span class="sw-pill none">归档</span>'
+                : '<span class="sw-pill none">无 SQL</span>';
+        var sub = [fmtSize(c.size), relTime(c.modified), c.origin || ""]
+          .filter(Boolean).join(" · ");
+        return '<button class="sw-row' + (cur ? " cur" : "") + (last ? " last" : "") +
+          '" data-sw="' + escapeHtml(key) + '">' +
+          '<span class="sw-chk">' + (cur ? "✓" : "") + "</span>" +
+          '<span class="sw-main">' +
+            '<span class="sw-nm" title="' + escapeHtml(c.path) + '">' + escapeHtml(c.path) + "</span>" +
+            '<span class="sw-sub">' + escapeHtml(sub) + "</span>" +
+          "</span>" + pill + "</button>";
+      }).join("") + "</div>";
+    } else {
+      rows = '<div class="sw-note">当前工作区没找到其它日志文件。' +
+        "刚才那个可能被轮转或删掉了——重新检测一次，或者手动选一个。</div>";
+    }
+    box.innerHTML =
+      '<div class="sw-head">当前工作区的日志文件<span class="sub">' +
+      (list.length ? list.length + " 个 · 点一行切换" : "0 个") + "</span></div>" +
+      rows +
+      '<div class="sw-foot">' +
+        '<button class="mini" data-act="sw-redetect">重新检测</button>' +
+        '<span class="spacer"></span>' +
+        '<button class="mini" data-act="sw-pick">浏览其他文件…</button>' +
+      "</div>";
+    box.classList.remove("hidden");
+    btn.classList.add("open");
+  }
+
+  function toggleSwitcher(force) {
+    var s = state.live;
+    s.swOpen = typeof force === "boolean" ? force : !s.swOpen;
+    renderSwitcher();
+  }
+
+  function renderSubtitle() {
+    var sub = $("subtitle");
+    if (state.tab === "live") {
+      var s = state.live;
+      sub.textContent = s.watching
+        ? (s.auto ? "自动接管 · " : "实时监听中 · ") + baseName(s.path)
+        : (s.justStopped && s.path)
+          ? "已停止检测 · " + baseName(s.path)
+          : "监听日志文件，实时还原新 SQL";
+      return;
+    }
+    var src = state.manual.source;
+    sub.textContent = src === "selection"
+      ? "来自编辑器选区"
+      : src === "clipboard" ? "来自剪贴板" : "粘贴日志 → 可执行 SQL";
+  }
+
+  function switchTab(name, focus) {
+    var changed = state.tab !== name;
+    state.tab = name;
+    Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (t) {
+      var active = t.getAttribute("data-tab") === name;
+      t.classList.toggle("active", active);
+      t.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    $("pane-live").classList.toggle("hidden", name !== "live");
+    $("pane-manual").classList.toggle("hidden", name !== "manual");
+    renderPane(name);
+    renderSubtitle();
+    // 只在用户点页签时把焦点丢给输入框，避免自动切换抢焦点。
+    if (changed && focus && name === "manual") {
+      setTimeout(function () {
+        var a = $("input");
+        if (a) { a.focus({ preventScroll: true }); }
+      }, 0);
+    }
+  }
+
+  function renderHistory(items) {
+    state.history = items || [];
+    var wrap = $("history");
+    var list = $("history-list");
+    list.innerHTML = "";
+    if (!items || !items.length) { wrap.classList.add("hidden"); return; }
+    wrap.classList.remove("hidden");
+    items.forEach(function (h) {
+      var btn = document.createElement("button");
+      btn.className = "history-item";
+      btn.innerHTML = '<span class="t">' + (h.count || 1) + " 条</span>" +
+        '<span class="badge ' + (h.kind || "SQL") + '">' + (h.kind || "SQL") + "</span>" +
+        '<span class="s">' + escapeHtml(h.sql || "") + "</span>";
+      btn.title = h.sql || "";
+      btn.addEventListener("click", function () {
+        if (!h.input) { return; }
+        block(h.input);
+        post({ op: "restore", text: h.input, source: "history" });
+      });
+      list.appendChild(btn);
+    });
+  }
+
+  function block(text) {
+    // 把日志文本写进 textarea，并把光标放到末尾。
+    var area = $("input");
+    area.value = text || "";
+    area.focus();
+    area.selectionStart = area.selectionEnd = area.value.length;
+  }
+
+  function copyText(text) {
+    if (!text) { return; }
+    lastCopyText = text;
+    var done = function () { toast("已复制 SQL"); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { post({ op: "copy", text: text }); });
+    } else {
+      post({ op: "copy", text: text });
+    }
+  }
+
+  function resetSearch() {
+    ["live", "manual"].forEach(function (name) {
+      var input = $(idOf(name, "search"));
+      paneState(name).query = "";
+      if (input) { input.value = ""; }
+    });
+  }
+
+  function restore() {
+    var text = $("input").value;
+    if (!text.trim()) { toast("先粘贴日志", true); return; }
+    post({ op: "restore", text: text, source: "panel" });
+  }
+
+  // ---------- events ----------
+  Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (t) {
+    t.addEventListener("click", function () {
+      tabTouched = true;
+      switchTab(t.getAttribute("data-tab"), true);
+    });
+  });
+
+  $("btn-restore").addEventListener("click", restore);
+  $("btn-settings").addEventListener("click", function () { post({ op: "open-settings" }); });
+  $("btn-watch").addEventListener("click", function () { post({ op: "watch" }); });
+  $("btn-swap").addEventListener("click", function (e) {
+    e.stopPropagation();
+    toggleSwitcher();
+  });
+  $("switcher").addEventListener("click", function (e) {
+    var row = e.target.closest("button[data-sw]");
+    if (row) {
+      var next = row.getAttribute("data-sw");
+      if (next && !samePath(next, state.live.path)) {
+        post({ op: "attach", path: next });
+      }
+      toggleSwitcher(false);
+      return;
+    }
+    var act = e.target.closest("button[data-act]");
+    if (!act) { return; }
+    var name = act.getAttribute("data-act");
+    if (name === "sw-redetect") { post({ op: "redetect" }); }
+    if (name === "sw-pick") { toggleSwitcher(false); post({ op: "pick" }); }
+  });
+  $("btn-redetect").addEventListener("click", function () { post({ op: "redetect" }); });
+  $("btn-unwatch").addEventListener("click", function () { post({ op: "stop-watch" }); });
+  $("btn-clear").addEventListener("click", function () {
+    block("");
+    state.live.records = [];
+    state.live.orphan = 0;
+    state.manual.records = [];
+    state.manual.orphan = 0;
+    resetSearch();
+    renderPane("live");
+    renderPane("manual");
+    renderSubtitle();
+    post({ op: "clear" });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-copy-all]"), function (b) {
+    b.addEventListener("click", function () {
+      var name = b.getAttribute("data-copy-all");
+      var recs = visibleRecords(name);
+      copyText(recs.map(function (r) { return r.sql + ";"; }).join("\n\n"));
+    });
+  });
+  // 搜索框：输入即过滤，Esc 清空，"/" 直接聚焦当前页签的搜索框。
+  ["live", "manual"].forEach(function (name) {
+    var input = $(idOf(name, "search"));
+    var clear = $(idOf(name, "search-clear"));
+    if (!input) { return; }
+    input.addEventListener("input", function () {
+      paneState(name).query = input.value;
+      clear.classList.toggle("hidden", !input.value);
+      renderPane(name);
+    });
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        input.value = "";
+        paneState(name).query = "";
+        clear.classList.add("hidden");
+        renderPane(name);
+      }
+    });
+    clear.addEventListener("click", function () {
+      input.value = "";
+      paneState(name).query = "";
+      clear.classList.add("hidden");
+      renderPane(name);
+      input.focus();
+    });
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && state.live.swOpen) {
+      toggleSwitcher(false);
+      return;
+    }
+    var tag = (e.target && e.target.tagName) || "";
+    if (e.key !== "/" || tag === "INPUT" || tag === "TEXTAREA") { return; }
+    var input = $(idOf(state.tab, "search"));
+    if (!input || $(idOf(state.tab, "toolbar")).classList.contains("hidden")) { return; }
+    e.preventDefault();
+    input.focus();
+  });
+
+  $("btn-history-clear").addEventListener("click", function () {
+    post({ op: "history-clear" });
+    renderHistory([]);
+  });
+  $("sample").addEventListener("click", function () {
+    block("2026-12-03 12:00:00.123 DEBUG 12345 --- [nio-8080-exec-1] c.a.m.UserMapper.selectById : ==>  Preparing: SELECT id, name FROM user WHERE id = ? AND status = ?\n" +
+      "2026-12-03 12:00:00.124 DEBUG 12345 --- [nio-8080-exec-1] c.a.m.UserMapper.selectById : ==> Parameters: 123(Long), 1(Integer)\n" +
+      "2026-12-03 12:00:00.140 DEBUG 12345 --- [nio-8080-exec-1] c.a.m.UserMapper.selectById : <==      Total: 1");
+  });
+
+  $("input").addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      restore();
+    }
+  });
+
+  document.addEventListener("click", function (e) {
+    if (!e.target.closest) { return; }
+
+    // 点切换器外面就收起（点里面的行由 #switcher 自己的监听处理）。
+    if (state.live.swOpen && !e.target.closest("#switcher") && !e.target.closest("#btn-swap")) {
+      toggleSwitcher(false);
+    }
+
+    // 候选行：点一下就直接接管。
+    var row = e.target.closest("[data-cand]");
+    if (row) {
+      post({ op: "attach", path: row.getAttribute("data-cand") });
+      return;
+    }
+
+    // 空态里的动作按钮（没有 data-pane，不是结果卡片上的）。
+    var plain = e.target.closest("button[data-act]");
+    if (plain && !plain.getAttribute("data-pane")) {
+      var a = plain.getAttribute("data-act");
+      if (a === "copy-config") { copyText(CONFIG_SNIPPET); return; }
+      if (a === "pick-file") { post({ op: "pick" }); return; }
+    }
+
+    var btn = e.target.closest("button[data-act]");
+    if (!btn) { return; }
+    var name = btn.getAttribute("data-pane") || "manual";
+    var r = paneState(name).records[Number(btn.getAttribute("data-i"))];
+    if (!r) { return; }
+    var act = btn.getAttribute("data-act");
+    if (act === "copy") { copyText(r.sql); }
+    if (act === "params") {
+      var box = btn.closest(".card").querySelector(".params");
+      if (box) { box.classList.toggle("hidden"); }
+    }
+  });
+
+  // ---------- host messages ----------
+  function applyState(msg) {
+    if (typeof msg.version === "string" && msg.version) {
+      // 版本号由宿主从清单里读出来，显示成 v0.8.0。
+      $("version").textContent = "v" + msg.version;
+    }
+    if (msg.config) {
+      state.config = msg.config;
+      $("cap-hint").textContent = msg.config.semicolon ? "复制含分号" : "";
+    }
+    if (typeof msg.watching === "boolean") { state.live.watching = msg.watching; }
+    if (typeof msg.auto === "boolean") { state.live.auto = msg.auto; }
+    if (typeof msg.autoDetect === "boolean") { state.live.autoDetect = msg.autoDetect; }
+    if (msg.report) {
+      state.live.candidates = msg.report.candidates || [];
+      state.live.checks = msg.report.checks || [];
+    } else if (!msg.watching) {
+      // 还没探测过：先摆成「查找中」，免得闪一下「未开启」。
+      state.live.probing = true;
+    }
+    if (typeof msg.path === "string" && msg.path) { state.live.path = msg.path; }
+    if (msg.records) {
+      state.live.records = msg.records;
+      state.live.orphan = msg.orphanSql || 0;
+    }
+    if (msg.manualRecords) {
+      state.manual.records = msg.manualRecords;
+      state.manual.orphan = msg.manualOrphan || 0;
+      state.manual.source = msg.manualSource || "";
+    }
+    if (typeof msg.input === "string" && msg.input) { block(msg.input); }
+    if (msg.history) { renderHistory(msg.history); }
+    renderLiveBar();
+    renderPane("live");
+    renderPane("manual");
+    renderSubtitle();
+    // 首次打开：没有实时数据但有手工结果时，直接停在「输入转换」。
+    if (!tabTouched) {
+      var want = (!state.live.watching && state.live.records.length === 0 && state.manual.records.length > 0)
+        ? "manual" : "live";
+      if (want !== state.tab) { switchTab(want); }
+    }
+    if (typeof msg.hint === "string" && msg.hint) { toast(msg.hint, true); }
+  }
+
+  if (host && typeof host.onMessage === "function") {
+    host.onMessage(function (raw) {
+      var msg;
+      try { msg = typeof raw === "string" ? JSON.parse(raw) : raw; } catch (e) { return; }
+      if (!msg) { return; }
+
+      if (msg.op === "state") { applyState(msg); }
+
+      // 手工转换的结果进「输入转换」页签
+      if (msg.op === "result") {
+        state.manual.records = msg.records || [];
+        state.manual.orphan = msg.orphanSql || 0;
+        state.manual.source = msg.source || "";
+        if (msg.history) { renderHistory(msg.history); }
+        if (typeof msg.input === "string" && msg.input) { block(msg.input); }
+        switchTab("manual");
+        if (typeof msg.hint === "string" && msg.hint) { toast(msg.hint, true); }
+      }
+
+      if (msg.op === "detected") {
+        state.live.probing = false;
+        if (msg.report) {
+          state.live.candidates = msg.report.candidates || [];
+          state.live.checks = msg.report.checks || [];
+        }
+        if (typeof msg.autoDetect === "boolean") { state.live.autoDetect = msg.autoDetect; }
+        if (msg.watching) {
+          state.live.watching = true;
+          state.live.path = msg.path || state.live.path;
+          state.live.auto = !!msg.auto;
+        }
+        renderLiveBar();
+        renderPane("live");
+        renderSubtitle();
+      }
+      if (msg.op === "watching") {
+        state.live.watching = true;
+        state.live.auto = !!msg.auto;
+        state.live.probing = false;
+        state.live.justStopped = false;
+        state.live.path = msg.path || "";
+        state.live.records = msg.records || [];
+        state.live.swOpen = false;
+        renderLiveBar();
+        switchTab("live");
+        if (!msg.auto) { toast("开始实时监听：" + baseName(msg.path)); }
+      }
+      if (msg.op === "live") {
+        state.live.watching = true;
+        state.live.path = msg.path || state.live.path;
+        state.live.records = msg.records || [];
+        renderLiveBar();
+        renderPane("live");
+        renderSubtitle();
+      }
+      if (msg.op === "stopped") {
+        state.live.watching = false;
+        state.live.auto = false;
+        state.live.justStopped = true;
+        state.live.path = msg.path || state.live.path;
+        state.live.swOpen = false;
+        renderLiveBar();
+        renderPane("live");
+        renderSubtitle();
+        toast("已停止实时检测");
+      }
+      if (msg.op === "cleared") {
+        state.live.records = [];
+        state.live.orphan = 0;
+        state.live.justStopped = false;
+        state.manual.records = [];
+        state.manual.orphan = 0;
+        block("");
+        resetSearch();
+        renderPane("live");
+        renderPane("manual");
+      }
+      if (msg.op === "clipboard") {
+        if (msg.text) {
+          block(msg.text);
+          switchTab("manual");
+          toast("已读取剪贴板");
+        } else {
+          toast("剪贴板里没有文本", true);
+        }
+      }
+      if (msg.op === "copied") { toast("已复制 SQL"); }
+      if (msg.op === "error") { toast(msg.message || "操作失败", true); }
+      syncPolling();
+    });
+  }
+
+  // 文件监视器不发事件时（例如 logs/ 被 gitignore），靠这个定时器兜底拉增量。
+  var pollTimer = null;
+  function syncPolling() {
+    if (state.live.watching && !pollTimer) {
+      pollTimer = setInterval(function () { post({ op: "poll" }); }, 1500);
+    } else if (!state.live.watching && pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  if (host && typeof host.onThemeChange === "function") {
+    host.onThemeChange(function () { /* 颜色全部走 CSS 变量，无需重绘 */ });
+  }
+
+  switchTab("live");
+  post({ op: "ready" });
+})();
+</script>
+</body>
+</html>

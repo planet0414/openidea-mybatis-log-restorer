@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>切换器右侧标签尺寸对比</title>
+<style>
+  :root {
+    --bg: #1e1f22;
+    --bg-elevated: #2b2d30;
+    --bg-hover: #35373b;
+    --fg: #dfe1e5;
+    --fg-muted: #9da0a8;
+    --border: #393b40;
+    --link: #6daafc;
+    --accent: #3574f0;
+    --success: #4caf7d;
+    --mono: "JetBrains Mono", Consolas, "Courier New", monospace;
+    --ui: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 28px 40px;
+    background: #111214; color: var(--fg);
+    font-family: var(--ui); font-size: 13px;
+  }
+  h2 { margin: 26px 0 10px; font-size: 13px; font-weight: 600; color: #b9bec7; letter-spacing: .3px; }
+  h2:first-child { margin-top: 0; }
+  .note { color: var(--fg-muted); font-size: 11.5px; margin: 0 0 12px; line-height: 1.7; }
+  .rowwrap { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+  .box { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .box .cap {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 10px; font-size: 11px; color: var(--fg-muted);
+    background: #26282b; border-bottom: 1px solid var(--border);
+  }
+  .box .cap b { color: var(--fg); font-weight: 600; }
+  .box .cap .spec { margin-left: auto; font-family: var(--mono); font-size: 9.5px; }
+
+  /* ---------- 切换器本体：与插件里一致 ---------- */
+  .sw-head {
+    display: flex; align-items: center; gap: 6px;
+    padding: 8px 10px 6px; font-size: 11px; color: var(--fg-muted);
+    border-bottom: 1px solid var(--border);
+  }
+  .sw-head .sub { margin-left: auto; font-size: 9.5px; font-family: var(--mono); }
+  .sw-row {
+    display: flex; align-items: flex-start; gap: 7px;
+    width: 100%; padding: 6px 10px; background: transparent; border: 0;
+    border-left: 2px solid transparent; text-align: left; color: var(--fg);
+  }
+  .sw-row + .sw-row { border-top: 1px solid var(--border); }
+  .sw-row.cur { background: rgba(53, 116, 240, .13); border-left-color: var(--accent); }
+  .sw-chk { width: 12px; flex: 0 0 auto; color: var(--accent); font-size: 10px; line-height: 16px; text-align: center; }
+  .sw-main { flex: 1 1 auto; min-width: 0; }
+  .sw-nm {
+    display: block; font-family: var(--mono); font-size: 11px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .sw-sub {
+    display: block; margin-top: 1px; font-family: var(--mono); font-size: 10px;
+    color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+
+  /* A：现状 */
+  .a .sw-pill { flex: 0 0 auto; margin-top: 1px; font-size: 9.5px; line-height: 15px; padding: 0 5px; border-radius: 8px; border: 1px solid transparent; }
+  .a .sw-pill.sql { color: var(--link); background: rgba(89, 166, 255, .12); border-color: rgba(89, 166, 255, .24); }
+  .a .sw-pill.on { color: var(--success); background: rgba(76, 175, 125, .14); border-color: rgba(76, 175, 125, .28); }
+  .a .sw-pill.none { color: var(--fg-muted); background: var(--bg-hover); border-color: var(--border); }
+
+  /* B：缩小胶囊，去掉描边、底色更淡 */
+  .b .sw-pill { flex: 0 0 auto; margin-top: 2px; font-size: 9px; line-height: 13px; padding: 0 4px; border-radius: 6px; border: 0; }
+  .b .sw-pill.sql { color: #7fb6f7; background: rgba(89, 166, 255, .09); }
+  .b .sw-pill.on { color: #6dbc93; background: rgba(76, 175, 125, .10); }
+  .b .sw-pill.none { color: var(--fg-muted); background: rgba(255, 255, 255, .045); }
+
+  /* C：无底色，颜色 + 前置圆点 */
+  .c .sw-pill {
+    flex: 0 0 auto; margin-top: 2px; display: inline-flex; align-items: center; gap: 4px;
+    font-size: 9.5px; line-height: 13px; padding: 0; background: none; border: 0;
+  }
+  .c .sw-pill::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: .9; }
+  .c .sw-pill.sql { color: var(--link); }
+  .c .sw-pill.on { color: var(--success); }
+  .c .sw-pill.none { color: #8b8f98; }
+
+  /* 尺寸标尺 */
+  .ruler { margin-top: 8px; font-family: var(--mono); font-size: 10px; color: #7f838c; }
+</style>
+</head>
+<body>
+
+<h2>A / B / C 三种标签尺寸（宽面板 1010px，与截图同一宽度）</h2>
+<p class="note">同一个切换器，只改右侧标签：A 是现在的样式，B 缩小胶囊并去描边，C 完全去底色只留颜色和圆点。</p>
+
+<div class="rowwrap">
+  <div class="box a" style="width:1010px">
+    <div class="cap"><b>A · 现状</b> 9.5px / 行高 15 / 内边距 0 5 / 圆角 8 / 有底色+描边</div>
+    <div class="sw-head">当前工作区的日志文件<span class="sub">4 个 · 点一行切换</span></div>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">logs/app-platform.log</span><span class="sw-sub">2.1 MB · 3 分钟前 · 配置</span></span><span class="sw-pill sql">有 SQL</span></button>
+    <button class="sw-row cur"><span class="sw-chk">✓</span><span class="sw-main"><span class="sw-nm">logs/sql.log</span><span class="sw-sub">84 KB · 12 分钟前 · 约定</span></span><span class="sw-pill on">监听中</span></button>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">target/logs/app.log</span><span class="sw-sub">1.2 MB · 1 天前 · 扫描</span></span><span class="sw-pill none">无 SQL</span></button>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">logs/app.log.2026-12-02.0.gz</span><span class="sw-sub">3.4 MB · 1 天前 · 扫描</span></span><span class="sw-pill none">归档</span></button>
+  </div>
+</div>
+
+<div class="rowwrap" style="margin-top:18px">
+  <div class="box b" style="width:1010px">
+    <div class="cap"><b>B · 缩小胶囊</b> 9px / 行高 13 / 内边距 0 4 / 圆角 6 / 无描边</div>
+    <div class="sw-head">当前工作区的日志文件<span class="sub">4 个 · 点一行切换</span></div>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">logs/app-platform.log</span><span class="sw-sub">2.1 MB · 3 分钟前 · 配置</span></span><span class="sw-pill sql">有 SQL</span></button>
+    <button class="sw-row cur"><span class="sw-chk">✓</span><span class="sw-main"><span class="sw-nm">logs/sql.log</span><span class="sw-sub">84 KB · 12 分钟前 · 约定</span></span><span class="sw-pill on">监听中</span></button>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">target/logs/app.log</span><span class="sw-sub">1.2 MB · 1 天前 · 扫描</span></span><span class="sw-pill none">无 SQL</span></button>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">logs/app.log.2026-12-02.0.gz</span><span class="sw-sub">3.4 MB · 1 天前 · 扫描</span></span><span class="sw-pill none">归档</span></button>
+  </div>
+</div>
+
+<div class="rowwrap" style="margin-top:18px">
+  <div class="box c" style="width:1010px">
+    <div class="cap"><b>C · 只留颜色</b> 9.5px / 无底色无描边 / 前置 4px 圆点</div>
+    <div class="sw-head">当前工作区的日志文件<span class="sub">4 个 · 点一行切换</span></div>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">logs/app-platform.log</span><span class="sw-sub">2.1 MB · 3 分钟前 · 配置</span></span><span class="sw-pill sql">有 SQL</span></button>
+    <button class="sw-row cur"><span class="sw-chk">✓</span><span class="sw-main"><span class="sw-nm">logs/sql.log</span><span class="sw-sub">84 KB · 12 分钟前 · 约定</span></span><span class="sw-pill on">监听中</span></button>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">target/logs/app.log</span><span class="sw-sub">1.2 MB · 1 天前 · 扫描</span></span><span class="sw-pill none">无 SQL</span></button>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">logs/app.log.2026-12-02.0.gz</span><span class="sw-sub">3.4 MB · 1 天前 · 扫描</span></span><span class="sw-pill none">归档</span></button>
+  </div>
+</div>
+
+<h2>窄面板 380px（侧边栏默认宽度）</h2>
+<p class="note">窄面板里标签位置更靠近文件名，三种尺寸的差别在这里更明显。</p>
+
+<div class="rowwrap">
+  <div class="box a" style="width:380px">
+    <div class="cap"><b>A 现状</b></div>
+    <div class="sw-head">日志文件<span class="sub">4 个</span></div>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">logs/app-platform.log</span><span class="sw-sub">2.1 MB · 3 分钟前 · 配置</span></span><span class="sw-pill sql">有 SQL</span></button>
+    <button class="sw-row cur"><span class="sw-chk">✓</span><span class="sw-main"><span class="sw-nm">logs/sql.log</span><span class="sw-sub">84 KB · 12 分钟前 · 约定</span></span><span class="sw-pill on">监听中</span></button>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">target/logs/app.log</span><span class="sw-sub">1.2 MB · 1 天前 · 扫描</span></span><span class="sw-pill none">无 SQL</span></button>
+  </div>
+  <div class="box b" style="width:380px">
+    <div class="cap"><b>B 缩小胶囊</b></div>
+    <div class="sw-head">日志文件<span class="sub">4 个</span></div>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">logs/app-platform.log</span><span class="sw-sub">2.1 MB · 3 分钟前 · 配置</span></span><span class="sw-pill sql">有 SQL</span></button>
+    <button class="sw-row cur"><span class="sw-chk">✓</span><span class="sw-main"><span class="sw-nm">logs/sql.log</span><span class="sw-sub">84 KB · 12 分钟前 · 约定</span></span><span class="sw-pill on">监听中</span></button>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">target/logs/app.log</span><span class="sw-sub">1.2 MB · 1 天前 · 扫描</span></span><span class="sw-pill none">无 SQL</span></button>
+  </div>
+  <div class="box c" style="width:380px">
+    <div class="cap"><b>C 只留颜色</b></div>
+    <div class="sw-head">日志文件<span class="sub">4 个</span></div>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">logs/app-platform.log</span><span class="sw-sub">2.1 MB · 3 分钟前 · 配置</span></span><span class="sw-pill sql">有 SQL</span></button>
+    <button class="sw-row cur"><span class="sw-chk">✓</span><span class="sw-main"><span class="sw-nm">logs/sql.log</span><span class="sw-sub">84 KB · 12 分钟前 · 约定</span></span><span class="sw-pill on">监听中</span></button>
+    <button class="sw-row"><span class="sw-chk"></span><span class="sw-main"><span class="sw-nm">target/logs/app.log</span><span class="sw-sub">1.2 MB · 1 天前 · 扫描</span></span><span class="sw-pill none">无 SQL</span></button>
+  </div>
+</div>
+
+<p class="ruler">A：约 47×17px　B：约 42×15px　C：约 40×13px（「有 SQL」含圆点和间距）</p>
+
+</body>
+</html>

@@ -1,0 +1,43 @@
+{
+  "properties": {
+    "quoteStyle": {
+      "type": "string",
+      "title": "字符串参数使用的引号",
+      "enum": ["single", "double"],
+      "default": "single"
+    },
+    "nullLiteral": {
+      "type": "string",
+      "title": "null 参数的写法",
+      "enum": ["NULL", "null"],
+      "default": "NULL"
+    },
+    "uppercaseKeywords": {
+      "type": "boolean",
+      "title": "把 SQL 关键字转成大写",
+      "default": false
+    },
+    "prettyPrint": {
+      "type": "boolean",
+      "title": "按子句换行美化（FROM / WHERE / ORDER BY …）",
+      "default": true
+    },
+    "semicolon": {
+      "type": "boolean",
+      "title": "在还原结果末尾补分号",
+      "default": false
+    },
+    "maxHistory": {
+      "type": "number",
+      "title": "保留最近几次还原（1–30）",
+      "default": 10,
+      "minimum": 1,
+      "maximum": 30
+    },
+    "autoDetect": {
+      "type": "boolean",
+      "title": "打开面板时自动查找日志文件（唯一命中就直接开始监听）",
+      "default": true
+    }
+  }
+}

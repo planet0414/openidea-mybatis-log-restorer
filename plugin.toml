@@ -1,0 +1,81 @@
+id = "planet0414.mybatis-log-restorer"
+name = "MyBatis Log Restorer"
+version = "0.8.0"
+description = "把 MyBatis 日志还原成可直接执行的 SQL。打开面板会自动找日志文件（logback / log4j2 / application 里配的路径、logs/app.log 等常见落点、最后扫 **/*.log），唯一命中直接接管，多个候选列出来点一个，找不到就说明断在哪一步。另有粘贴 / 编辑器选区 / 剪贴板三种入口，按参数类型回填，处理引号转义与字符串里的问号；面板显示 SQL 类型、时间、影响行数与参数对照表，支持搜索、复制与历史。全部在本机计算，不联网、不执行程序。"
+authors = ["planet0414"]
+license = "MIT"
+change-notes = """0.8.0 — 界面按使用习惯收拾了一遍
+· 输入提示改成「把 Preparing / Parameters 两行日志粘进来，点击还原 SQL」，只说该做的事
+· 「输入转换」去掉「粘贴」「从编辑器」两个按钮，只留「还原 SQL」（选日志后按 Alt+Shift+M 仍然可用）
+· 设置里去掉「实时监听的日志文件」，路径交给自动检测与面板上的更换，不再手填
+· 工具窗口标题改成 MyBatis Log Restorer，和插件名一致
+· 面板标题旁显示版本号（由宿主从清单读取，不会和 plugin.toml 脱节）"""
+categories = ["tools"]
+icon = "icons/icon.svg"
+icon-dark = "icons/icon_dark.svg"
+engines.openidea = "^1.20"
+wasm = "dist/plugin.wasm"
+activation = ["on-view:mybatis-log", "on-command:*", "on-event:files-changed", "on-event:watched-files-changed"]
+
+# 能力即权限：只读编辑器 / 本机存储 / 事件订阅，复制与读剪贴板单独授权。
+# 不申请 project.write、process:、net:，插件不改文件、不跑程序、不联网。
+[capabilities]
+required = ["editor.read", "project.read", "storage", "events", "clipboard"]
+optional = ["clipboard.read", "fs.read:~/"]
+
+[[contributes.commands]]
+id = "restore-selection"
+title = "MyBatis Log Restorer: 还原选中的日志"
+category = "MyBatis Log Restorer"
+
+[[contributes.commands]]
+id = "restore-clipboard"
+title = "MyBatis Log Restorer: 还原剪贴板里的日志"
+category = "MyBatis Log Restorer"
+
+[[contributes.commands]]
+id = "watch-log"
+title = "MyBatis Log Restorer: 开始实时监听日志文件"
+category = "MyBatis Log Restorer"
+
+[[contributes.commands]]
+id = "stop-watch"
+title = "MyBatis Log Restorer: 停止实时监听"
+category = "MyBatis Log Restorer"
+
+[[contributes.commands]]
+id = "clear"
+title = "MyBatis Log Restorer: 清空面板"
+category = "MyBatis Log Restorer"
+
+[[contributes.commands]]
+id = "open-settings"
+title = "MyBatis Log Restorer: 打开设置"
+category = "MyBatis Log Restorer"
+
+[[contributes.keymaps]]
+command = "restore-selection"
+key = "Alt+Shift+M"
+mac = "Meta+Shift+M"
+
+[[contributes.keymaps]]
+command = "watch-log"
+key = "Alt+Shift+L"
+mac = "Meta+Shift+L"
+
+[[contributes.views]]
+id = "mybatis-log"
+title = "MyBatis Log Restorer"
+icon = "icons/view.svg"
+location = "right"
+web = "web/index.html"
+
+[contributes.settings]
+title = "MyBatis Log Restorer"
+schema = "settings.schema.json"
+
+[[contributes.statusBar]]
+id = "live"
+text = "SQL ⏸"
+tooltip = "点击开始实时监听 MyBatis 日志文件"
+command = "watch-log"
