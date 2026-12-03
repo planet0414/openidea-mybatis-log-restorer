@@ -93,6 +93,7 @@ struct Pending {
     key: String,
     prepared: String,
     logger: String,
+    thread: String,
     time: String,
 }
 
@@ -173,6 +174,7 @@ impl Parser {
                     key,
                     prepared: payload.trim().to_string(),
                     logger: head.logger,
+                    thread: head.thread,
                     time: head.time,
                 });
             }
@@ -182,7 +184,10 @@ impl Parser {
                     return;
                 };
                 let p = self.pending.remove(idx);
-                let params = parse_params(&payload);
+                // 用 SQL 的占位符数量给参数切分做交叉校验：
+                // `null, hello(String)` 到底是「NULL + 'hello'」还是「'null, hello'」，
+                // 只有占位符个数能说清。
+                let params = parse_params(&payload, count_slots(&p.prepared));
                 // 时间优先取 Preparing 行的，没有就用 Parameters 行的。
                 let ts = if p.time.is_empty() { head.time } else { p.time };
                 out.records.push(build(&p.prepared, &p.logger, ts, params, opts));
@@ -200,17 +205,28 @@ impl Parser {
         }
     }
 
-    /// 这条 Parameters 该配哪条 Preparing：先按线程 + logger 精确匹配；
-    /// 只剩一条待配对语句时才允许退化匹配，多条时宁可拒绝也不拼错。
+    /// 这条 Parameters 该配哪条 Preparing。
+    ///
+    /// 先按「线程 + logger」精确匹配；对不上时，只有上下文不冲突才允许退化匹配。
+    /// 线程或 logger 两边都已知且不同，说明这条参数属于窗口外的另一个请求
+    /// （截取日志、从文件尾部接入监听时很常见），宁可拒绝也不能拼上去。
     fn match_pending(&self, head: &Head) -> Option<usize> {
         let key = head.key();
         if let Some(i) = self.pending.iter().position(|p| p.key == key) {
             return Some(i);
         }
-        if self.pending.len() == 1 {
-            return Some(0);
+        if self.pending.len() != 1 {
+            return None;
         }
-        None
+        let p = &self.pending[0];
+        let thread_conflict =
+            !head.thread.is_empty() && !p.thread.is_empty() && head.thread != p.thread;
+        let logger_conflict =
+            !head.logger.is_empty() && !p.logger.is_empty() && head.logger != p.logger;
+        if thread_conflict || logger_conflict {
+            return None;
+        }
+        Some(0)
     }
 }
 
@@ -466,20 +482,70 @@ fn unescape(s: &str) -> String {
 ///
 /// 值里可能带逗号（MyBatis 把字符串原样打出来），所以主分隔符是「类型后缀 + 逗号」。
 /// 真正的 Java null 没有类型后缀，夹在中间时要单独认出来，否则会把后面的参数吞进去。
-fn parse_params(payload: &str) -> Vec<Param> {
-    // 「Parameters:」后面只有一个空格，只去掉这一个；值本身的空白要留住。
-    let mut rest = payload.strip_prefix(' ').unwrap_or(payload).trim_end();
+/// 数 SQL 里真正会被替换的 `?`：跳过引号内和转义后的。和 `substitute` 的扫描保持一致。
+fn count_slots(sql: &str) -> usize {
+    let mut n = 0usize;
+    let mut quote_state: Option<char> = None;
+    let mut chars = sql.chars().peekable();
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote_state {
+            if c == q {
+                if chars.peek() == Some(&q) {
+                    chars.next();
+                } else {
+                    quote_state = None;
+                }
+            } else if c == '\\' {
+                chars.next();
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' | '`' => quote_state = Some(c),
+            '?' => n += 1,
+            _ => {}
+        }
+    }
+    n
+}
+
+/// 拆分 `1(Long), abc(String), null` 这种参数列表。
+///
+/// MyBatis 打出来的字符串不带引号，所以 `null, hello(String)` 天然有两种读法：
+/// 「NULL + 'hello'」或「'null, hello'」。`slots`（SQL 的占位符个数）是唯一能
+/// 判定的依据：先按前一种切，个数不符再按后一种。
+fn parse_params(payload: &str, slots: usize) -> Vec<Param> {
+    let text = payload.strip_prefix(' ').unwrap_or(payload).trim_end();
+    let plain = split_params(text, false);
+    if slots == 0 || plain.len() == slots {
+        return plain;
+    }
+    let merged = split_params(text, true);
+    if merged.len() == slots {
+        return merged;
+    }
+    plain
+}
+
+/// 按 `), ` 与独立 `null` 切分。`merge_quoted_null` 为真时，把开头的
+/// `null, xxx(String)` 当成一个字符串值（内容里含 “null, ”）。
+fn split_params(text: &str, merge_quoted_null: bool) -> Vec<Param> {
     let mut out = Vec::new();
+    let mut rest = text;
     while !rest.is_empty() {
         // 这一段是不是带类型后缀：`abc(String)`、`1(Long)`。
         let typed_end = rest.find("), ").map(|i| i + 1);
-        // 开头是独立的 `null` 项。若它后面那段是引号类型（字符串），
-        // 说明 `null, ` 只是字符串内容的一部分，不能当 null 拆。
         if let Some(tail) = strip_null_item(rest) {
-            let quoted_head = typed_end
+            // 判断 `null, xxx(T)` 里 xxx 的类型：段末可能是 `), `，也可能是整段结尾的 `)`。
+            let segment_end = match typed_end {
+                Some(end) => Some(end),
+                None if rest.trim_end().ends_with(')') => Some(rest.len()),
+                None => None,
+            };
+            let quoted_head = segment_end
                 .map(|end| is_quoted_type(&split_typed(&rest[..end]).ty.to_ascii_lowercase()))
                 .unwrap_or(false);
-            if !quoted_head {
+            if !(merge_quoted_null && quoted_head) {
                 out.push(untyped_null());
                 rest = tail;
                 continue;
@@ -1077,5 +1143,56 @@ mod tests {
         );
         assert_eq!(parsed.records[0].params.len(), 2);
         assert_eq!(parsed.records[0].sql, "INSERT INTO t VALUES (NULL, 7)");
+    }
+
+    /// 线程已明确且不同时，即使只剩一条待配对也不能把参数拼上去。
+    #[test]
+    fn rejects_parameters_from_unknown_thread() {
+        let log = concat!(
+            "2026-12-03 12:00:00.100 DEBUG 1 --- [exec-1] c.a.UserMapper.byId  : ==>  Preparing: SELECT * FROM users WHERE id = ?\n",
+            "2026-12-03 12:00:00.101 DEBUG 1 --- [exec-2] c.a.OrderMapper.byId : ==> Parameters: 202(Long)\n",
+            "2026-12-03 12:00:00.102 DEBUG 1 --- [exec-1] c.a.UserMapper.byId  : ==> Parameters: 101(Long)\n",
+        );
+        let parsed = parse_log(log, &Options { pretty: false, ..Default::default() });
+        assert_eq!(parsed.records.len(), 1, "exec-2 的参数不该配给 exec-1");
+        assert_eq!(parsed.records[0].sql, "SELECT * FROM users WHERE id = 101");
+        assert_eq!(parsed.orphan_sql, 1);
+    }
+
+    /// 三个占位符、中间夹一个 String：`null` 是独立项。
+    #[test]
+    fn splits_null_before_typed_string_when_slots_match() {
+        let parsed = parse_log(
+            "==>  Preparing: INSERT INTO t VALUES (?, ?, ?)\n==> Parameters: null, hello(String), 7(Integer)\n",
+            &Options { pretty: false, ..Default::default() },
+        );
+        let r = &parsed.records[0];
+        assert_eq!(r.params.len(), 3);
+        assert_eq!(r.sql, "INSERT INTO t VALUES (NULL, 'hello', 7)");
+        assert!(r.warnings.is_empty(), "warnings: {:?}", r.warnings);
+    }
+
+    /// 两个占位符、第二参数是无类型文本：`null` 仍是独立项。
+    #[test]
+    fn splits_null_before_untyped_text_when_two_slots() {
+        let parsed = parse_log(
+            "==>  Preparing: INSERT INTO t VALUES (?, ?)\n==> Parameters: null, hello\n",
+            &Options { pretty: false, ..Default::default() },
+        );
+        let r = &parsed.records[0];
+        assert_eq!(r.params.len(), 2);
+        assert_eq!(r.sql, "INSERT INTO t VALUES (NULL, 'hello')");
+    }
+
+    /// 只有一个占位符时，`null, hello(String)` 是一个内容含 “null, ” 的字符串。
+    #[test]
+    fn merges_null_into_string_when_one_slot() {
+        let parsed = parse_log(
+            "==>  Preparing: INSERT INTO t VALUES (?)\n==> Parameters: null, hello(String)\n",
+            &Options { pretty: false, ..Default::default() },
+        );
+        let r = &parsed.records[0];
+        assert_eq!(r.params.len(), 1);
+        assert_eq!(r.sql, "INSERT INTO t VALUES ('null, hello')");
     }
 }
