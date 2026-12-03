@@ -88,37 +88,103 @@ pub struct Parsed {
     pub hint: Option<String>,
 }
 
+/// 一条还没等到 Parameters 的语句。按「线程 + logger」分开存，免得并发日志串台。
 struct Pending {
+    key: String,
     prepared: String,
     logger: String,
     time: String,
 }
 
-/// 解析整段日志文本。
-pub fn parse_log(text: &str, opts: &Options) -> Parsed {
-    let mut out = Parsed::default();
-    let mut pending: Option<Pending> = None;
+/// 一次喂入文本后的新增结果。
+#[derive(Debug, Default)]
+pub struct Feed {
+    pub records: Vec<Record>,
+    /// 配不上对的 Preparing / Parameters 行数。
+    pub orphan: usize,
+}
 
-    for line in text.lines() {
-        let Some((marker, payload, logger, time)) = classify(line) else {
-            // 日志里可能夹着异常栈；只在没有待处理语句时当作噪音跳过。
-            continue;
+/// 有状态的解析器：跨多次读取保留没写完的行和待配对语句。
+///
+/// 实时监听时一行日志不保证一次写入、一次读完，所以增量解析必须记住上一条
+/// Preparing。换文件或日志轮转时调 `reset`。
+#[derive(Default)]
+pub struct Parser {
+    /// 还没读到换行符的半行。
+    tail: String,
+    pending: Vec<Pending>,
+}
+
+impl Parser {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 清空中间状态。
+    pub fn reset(&mut self) {
+        self.tail.clear();
+        self.pending.clear();
+    }
+
+    /// 喂入新读到的文本，返回已经配成对的记录；不完整的行留在内部。
+    pub fn feed(&mut self, chunk: &str, opts: &Options) -> Feed {
+        self.tail.push_str(chunk);
+        let mut out = Feed::default();
+        let mut done = 0usize;
+        while let Some(i) = self.tail[done..].find('\n') {
+            let end = done + i;
+            let line = self.tail[done..end].trim_end_matches('\r').to_string();
+            self.one_line(&line, &mut out, opts);
+            done = end + 1;
+        }
+        if done > 0 {
+            self.tail.drain(..done);
+        }
+        out
+    }
+
+    /// 输入到此为止：把没有换行符的尾巴也处理掉，剩下的待配对语句记成孤儿。
+    pub fn finish(&mut self, opts: &Options) -> Feed {
+        let mut out = Feed::default();
+        let tail = std::mem::take(&mut self.tail);
+        if !tail.is_empty() {
+            let line = tail.trim_end_matches('\r').to_string();
+            self.one_line(&line, &mut out, opts);
+        }
+        out.orphan += self.pending.len();
+        self.pending.clear();
+        out
+    }
+
+    fn one_line(&mut self, line: &str, out: &mut Feed, opts: &Options) {
+        let Some((marker, payload, head)) = classify(line) else {
+            // 日志里可能夹着异常栈；认不出标记就跳过。
+            return;
         };
         match marker {
             Marker::Preparing => {
-                if pending.is_some() {
-                    out.orphan_sql += 1;
+                let key = head.key();
+                // 同一线程又来一条 Preparing：上一条缺参数，记一次。
+                if self.pending.iter().any(|p| p.key == key) {
+                    out.orphan += 1;
+                    self.pending.retain(|p| p.key != key);
                 }
-                pending = Some(Pending { prepared: payload.trim().to_string(), logger, time });
+                self.pending.push(Pending {
+                    key,
+                    prepared: payload.trim().to_string(),
+                    logger: head.logger,
+                    time: head.time,
+                });
             }
             Marker::Parameters => {
-                let Some(p) = pending.take() else {
-                    out.orphan_sql += 1;
-                    continue;
+                let Some(idx) = self.match_pending(&head) else {
+                    out.orphan += 1;
+                    return;
                 };
+                let p = self.pending.remove(idx);
                 let params = parse_params(&payload);
                 // 时间优先取 Preparing 行的，没有就用 Parameters 行的。
-                let ts = if p.time.is_empty() { time } else { p.time };
+                let ts = if p.time.is_empty() { head.time } else { p.time };
                 out.records.push(build(&p.prepared, &p.logger, ts, params, opts));
             }
             Marker::Total => {
@@ -134,9 +200,29 @@ pub fn parse_log(text: &str, opts: &Options) -> Parsed {
         }
     }
 
-    if pending.is_some() {
-        out.orphan_sql += 1;
+    /// 这条 Parameters 该配哪条 Preparing：先按线程 + logger 精确匹配；
+    /// 只剩一条待配对语句时才允许退化匹配，多条时宁可拒绝也不拼错。
+    fn match_pending(&self, head: &Head) -> Option<usize> {
+        let key = head.key();
+        if let Some(i) = self.pending.iter().position(|p| p.key == key) {
+            return Some(i);
+        }
+        if self.pending.len() == 1 {
+            return Some(0);
+        }
+        None
     }
+}
+
+/// 解析整段日志文本（粘贴、选区、剪贴板这些一次性输入）。
+pub fn parse_log(text: &str, opts: &Options) -> Parsed {
+    let mut parser = Parser::new();
+    let mut feed = parser.feed(text, opts);
+    let rest = parser.finish(opts);
+    feed.records.extend(rest.records);
+    feed.orphan += rest.orphan;
+
+    let mut out = Parsed { records: feed.records, orphan_sql: feed.orphan, hint: None };
     if out.records.is_empty() {
         out.hint = Some(if out.orphan_sql > 0 {
             "只找到 Preparing 行，缺少对应的 Parameters 行。请连同参数行一起复制。".into()
@@ -154,21 +240,44 @@ enum Marker {
     Updates,
 }
 
+/// 一行日志前缀里认出来的信息：logger、线程、时间。
+struct Head {
+    logger: String,
+    thread: String,
+    time: String,
+}
+
+impl Head {
+    /// 配对键：线程 + logger。两者都取不到时是空键，退化成「全局一条待配对」。
+    fn key(&self) -> String {
+        format!("{}\u{1f}{}", self.thread, self.logger)
+    }
+}
+
 /// 从一行日志里认出标记，并剥掉时间戳、线程、logger 前缀。
-fn classify(line: &str) -> Option<(Marker, String, String, String)> {
+fn classify(line: &str) -> Option<(Marker, String, Head)> {
     let trimmed = line.trim_start();
     // log4j2 的 JSON 布局：先取出 message 字段，再按普通行解析。
     if trimmed.starts_with('{') {
         let msg = json_message(trimmed)?;
         let logger = json_field(trimmed, "loggerName").unwrap_or_default();
+        let thread = ["threadName", "thread"].iter().find_map(|k| json_field(trimmed, k)).unwrap_or_default();
         let time = ["@timestamp", "timestamp", "time", "instant"]
             .iter()
             .find_map(|k| json_field(trimmed, k))
             .map(|v| clean_time(&v))
             .unwrap_or_default();
-        let (m, payload, _, inner_time) = classify(&msg)?;
-        let time = if time.is_empty() { inner_time } else { time };
-        return Some((m, payload, logger, time));
+        let (m, payload, mut head) = classify(&msg)?;
+        if head.logger.is_empty() {
+            head.logger = logger;
+        }
+        if head.thread.is_empty() {
+            head.thread = thread;
+        }
+        if !time.is_empty() {
+            head.time = time;
+        }
+        return Some((m, payload, head));
     }
 
     let markers = [
@@ -181,10 +290,28 @@ fn classify(line: &str) -> Option<(Marker, String, String, String)> {
         if let Some(idx) = line.find(needle) {
             let rest = &line[idx + needle.len()..];
             let prefix = &line[..idx];
-            return Some((marker, rest.to_string(), logger_name(prefix), timestamp(prefix)));
+            let head =
+                Head { logger: logger_name(prefix), thread: thread_name(prefix), time: timestamp(prefix) };
+            return Some((marker, rest.to_string(), head));
         }
     }
     None
+}
+
+/// 日志前缀里的线程名：取最后一个形如 `[nio-8080-exec-1]` 的方括号内容。
+fn thread_name(prefix: &str) -> String {
+    let mut found = String::new();
+    let mut rest = prefix;
+    while let Some(i) = rest.find('[') {
+        let after = &rest[i + 1..];
+        let Some(j) = after.find(']') else { break };
+        let inner = &after[..j];
+        if !inner.is_empty() && inner.len() <= 64 && !inner.contains(' ') && !inner.contains('[') {
+            found = inner.to_string();
+        }
+        rest = &after[j + 1..];
+    }
+    found
 }
 
 /// 日志前缀里取 logger 名：优先挑形如 `c.a.m.UserMapper.selectById` 的最后一个词。
@@ -337,36 +464,71 @@ fn unescape(s: &str) -> String {
 
 /// 拆分 `1(Long), abc(String), null` 这种参数列表。
 ///
-/// 值里可能带逗号，所以分隔符只在 `), ` 处切：类型后缀的右括号加上分隔用的逗号空格。
+/// 值里可能带逗号（MyBatis 把字符串原样打出来），所以主分隔符是「类型后缀 + 逗号」。
+/// 真正的 Java null 没有类型后缀，夹在中间时要单独认出来，否则会把后面的参数吞进去。
 fn parse_params(payload: &str) -> Vec<Param> {
-    let text = payload.trim();
-    if text.is_empty() {
-        return Vec::new();
+    // 「Parameters:」后面只有一个空格，只去掉这一个；值本身的空白要留住。
+    let mut rest = payload.strip_prefix(' ').unwrap_or(payload).trim_end();
+    let mut out = Vec::new();
+    while !rest.is_empty() {
+        // 这一段是不是带类型后缀：`abc(String)`、`1(Long)`。
+        let typed_end = rest.find("), ").map(|i| i + 1);
+        // 开头是独立的 `null` 项。若它后面那段是引号类型（字符串），
+        // 说明 `null, ` 只是字符串内容的一部分，不能当 null 拆。
+        if let Some(tail) = strip_null_item(rest) {
+            let quoted_head = typed_end
+                .map(|end| is_quoted_type(&split_typed(&rest[..end]).ty.to_ascii_lowercase()))
+                .unwrap_or(false);
+            if !quoted_head {
+                out.push(untyped_null());
+                rest = tail;
+                continue;
+            }
+        }
+        match typed_end {
+            Some(end) => {
+                out.push(split_typed(&rest[..end]));
+                rest = &rest[end + 2..];
+            }
+            None => {
+                out.push(split_typed(rest));
+                break;
+            }
+        }
     }
-    let mut chunks: Vec<String> = Vec::new();
-    let mut rest = text;
-    while let Some(idx) = rest.find("), ") {
-        chunks.push(format!("{})", &rest[..idx]));
-        rest = &rest[idx + 3..];
-    }
-    chunks.push(rest.to_string());
+    out
+}
 
-    chunks.iter().map(|c| split_typed(c.trim())).collect()
+/// `null, …` 开头时返回逗号后的部分。
+fn strip_null_item(rest: &str) -> Option<&str> {
+    if !rest.get(..4)?.eq_ignore_ascii_case("null") {
+        return None;
+    }
+    rest.get(4..)?.strip_prefix(", ")
+}
+
+fn untyped_null() -> Param {
+    Param { raw: "null".into(), ty: String::new(), rendered: String::new(), quoted: false }
 }
 
 /// 把 `abc(String)` 拆成值与类型；`null` 没有类型。
+/// 值和类型之间的空白属于值本身，不 trim。
 fn split_typed(chunk: &str) -> Param {
-    let chunk = chunk.trim();
-    let (raw, ty) = if let Some(stripped) = chunk.strip_suffix(')') {
-        match stripped.rfind('(') {
-            Some(i) if is_type_name(&stripped[i + 1..]) => (stripped[..i].to_string(), stripped[i + 1..].to_string()),
-            _ => (chunk.to_string(), String::new()),
+    let chunk = chunk.trim_end();
+    if let Some(stripped) = chunk.strip_suffix(')') {
+        if let Some(i) = stripped.rfind('(') {
+            let ty = &stripped[i + 1..];
+            if is_type_name(ty) {
+                return Param {
+                    raw: stripped[..i].to_string(),
+                    ty: ty.to_string(),
+                    rendered: String::new(),
+                    quoted: is_quoted_type(&ty.to_ascii_lowercase()),
+                };
+            }
         }
-    } else {
-        (chunk.to_string(), String::new())
-    };
-    let ty_lower = ty.to_ascii_lowercase();
-    Param { raw, ty, rendered: String::new(), quoted: is_quoted_type(&ty_lower) }
+    }
+    Param { raw: chunk.to_string(), ty: String::new(), rendered: String::new(), quoted: false }
 }
 
 fn is_type_name(s: &str) -> bool {
@@ -422,38 +584,43 @@ fn is_bool_type(ty: &str) -> bool {
 }
 
 /// 按参数类型渲染成 SQL 字面量。
+///
+/// MyBatis 只给真正的 null 打裸 `null`；非 null 值一律带 `(String)` 这类类型。
+/// 所以「有类型」就说明这是值本身：空字符串还是 `''`，文本 `null` 还是 `'null'`。
 fn render_param(p: &Param, opts: &Options) -> String {
     let ty = p.ty.to_ascii_lowercase();
-    let raw = p.raw.trim();
+    let value = p.raw.trim();
 
-    if raw.is_empty() || raw.eq_ignore_ascii_case("null") {
-        return opts.null_literal.clone();
+    // byte[] 打不出内容，只能留标记。
+    if ty == "byte[]" || value.starts_with("[B@") {
+        return format!("NULL /* unsupported byte[] {value} */");
+    }
+    if p.ty.is_empty() {
+        // 没有类型信息：裸 null 或空值才是 NULL。
+        if value.is_empty() || value.eq_ignore_ascii_case("null") {
+            return opts.null_literal.clone();
+        }
+        // 看起来是数字就原样，否则加引号。
+        if value.chars().all(|c| c.is_ascii_digit() || matches!(c, '-' | '.')) {
+            return value.to_string();
+        }
+        return quote(&p.raw, opts);
     }
     if is_bool_type(&ty) {
-        return match raw.to_ascii_lowercase().as_str() {
+        return match value.to_ascii_lowercase().as_str() {
             "true" | "1" => "TRUE".into(),
             "false" | "0" => "FALSE".into(),
-            _ => quote(raw, opts),
+            _ => quote(&p.raw, opts),
         };
     }
     if is_number_type(&ty) && !p.quoted {
         // 00123(Long) 这类带前导零的值仍是数字，直接照抄；解析不了就退回加引号。
-        if raw.chars().all(|c| c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | 'e' | 'E')) {
-            return raw.to_string();
+        if !value.is_empty() && value.chars().all(|c| c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | 'e' | 'E')) {
+            return value.to_string();
         }
-        return quote(raw, opts);
+        return quote(&p.raw, opts);
     }
-    if ty.is_empty() {
-        // 没有类型信息时保守处理：看起来是数字就原样，否则加引号。
-        if raw.chars().all(|c| c.is_ascii_digit() || matches!(c, '-' | '.')) {
-            return raw.to_string();
-        }
-    }
-    if ty == "byte[]" || raw.starts_with("[B@") {
-        // MyBatis 打不出字节数组内容，只能把标记原样放进注释里。
-        return format!("NULL /* unsupported byte[] {raw} */");
-    }
-    quote(raw, opts)
+    quote(&p.raw, opts)
 }
 
 fn quote(value: &str, opts: &Options) -> String {
@@ -851,5 +1018,64 @@ mod tests {
             &Options { pretty: false, ..Default::default() },
         );
         assert_eq!(parsed.records[0].sql, "INSERT INTO t VALUES (TRUE, '2026-12-03 12:00:00.0')");
+    }
+
+    #[test]
+    fn typed_empty_string_and_text_null_are_values() {
+        // MyBatis 只给真正的 null 打裸 null；带 (String) 的是值本身。
+        let parsed = parse_log(
+            "==>  Preparing: INSERT INTO t VALUES (?, ?, ?)\n==> Parameters: (String), null(String), null\n",
+            &Options { pretty: false, ..Default::default() },
+        );
+        let r = &parsed.records[0];
+        assert_eq!(r.sql, "INSERT INTO t VALUES ('', 'null', NULL)");
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    }
+
+    #[test]
+    fn pairs_statements_from_different_threads() {
+        let log = concat!(
+            "2026-12-03 12:00:00.100 DEBUG 1 --- [exec-1] c.a.m.UserMapper.byId  : ==>  Preparing: SELECT * FROM users WHERE id = ?\n",
+            "2026-12-03 12:00:00.101 DEBUG 1 --- [exec-2] c.a.m.OrderMapper.byId : ==>  Preparing: SELECT * FROM orders WHERE id = ?\n",
+            "2026-12-03 12:00:00.102 DEBUG 1 --- [exec-1] c.a.m.UserMapper.byId  : ==> Parameters: 101(Long)\n",
+            "2026-12-03 12:00:00.103 DEBUG 1 --- [exec-2] c.a.m.OrderMapper.byId : ==> Parameters: 202(Long)\n",
+        );
+        let parsed = parse_log(log, &Options { pretty: false, ..Default::default() });
+        assert_eq!(parsed.records.len(), 2);
+        assert_eq!(parsed.records[0].sql, "SELECT * FROM users WHERE id = 101");
+        assert_eq!(parsed.records[1].sql, "SELECT * FROM orders WHERE id = 202");
+        assert_eq!(parsed.orphan_sql, 0);
+    }
+
+    #[test]
+    fn incremental_reads_keep_pending_statement() {
+        let opts = Options { pretty: false, ..Default::default() };
+        let mut parser = Parser::new();
+        let first = parser.feed("==>  Preparing: SELECT * FROM users WHERE id = ?\n", &opts);
+        assert!(first.records.is_empty(), "只有 Preparing 时不该产出记录");
+        let second = parser.feed("==> Parameters: 101(Long)\n", &opts);
+        assert_eq!(second.records.len(), 1);
+        assert_eq!(second.records[0].sql, "SELECT * FROM users WHERE id = 101");
+    }
+
+    #[test]
+    fn incremental_reads_keep_partial_line() {
+        let opts = Options { pretty: false, ..Default::default() };
+        let mut parser = Parser::new();
+        let first = parser.feed("==>  Preparing: SELECT * FROM t WHERE a = ?\n==> Param", &opts);
+        assert!(first.records.is_empty());
+        let second = parser.feed("eters: 7(Integer)\n", &opts);
+        assert_eq!(second.records.len(), 1);
+        assert_eq!(second.records[0].sql, "SELECT * FROM t WHERE a = 7");
+    }
+
+    #[test]
+    fn splits_untyped_null_before_other_params() {
+        let parsed = parse_log(
+            "==>  Preparing: INSERT INTO t VALUES (?, ?)\n==> Parameters: null, 7(Integer)\n",
+            &Options { pretty: false, ..Default::default() },
+        );
+        assert_eq!(parsed.records[0].params.len(), 2);
+        assert_eq!(parsed.records[0].sql, "INSERT INTO t VALUES (NULL, 7)");
     }
 }

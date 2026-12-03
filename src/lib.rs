@@ -45,6 +45,10 @@ struct Main {
     live_path: Option<String>,
     /// 已经读到文件第几个字节。
     live_offset: u64,
+    /// 实时解析的状态：跨多次读取保留没写完的行与待配对语句。
+    parser: parse::Parser,
+    /// 从文件中间接上时，第一行是半截的，跳过它。
+    live_skip_first_line: bool,
     history: Vec<Value>,
     watching: bool,
     /// 这次监听是自动检测接上的（而不是用户点的）。
@@ -254,6 +258,9 @@ impl Main {
         self.live_path = Some(path.clone());
         self.records.clear();
         self.live_offset = if size > LIVE_TAIL { size - LIVE_TAIL } else { 0 };
+        // 换文件等于换上下文：清掉上一次的待配对语句与半行。
+        self.parser.reset();
+        self.live_skip_first_line = self.live_offset > 0;
         let _ = host::storage::set("watch_path", &path);
         let _ = host::storage::set("watch_offset", &self.live_offset.to_string());
         self.status();
@@ -370,8 +377,10 @@ impl Main {
             host::fs::stat(path).map_err(|e| read_error(path, &e))?.size
         };
         if size < self.live_offset {
-            // 日志轮转或被截断，从头再来。
+            // 日志轮转或被截断，从头再来；上一次的待配对语句也不再属于这个文件。
             self.live_offset = 0;
+            self.parser.reset();
+            self.live_skip_first_line = false;
         }
         if size <= self.live_offset {
             return Ok(0);
@@ -388,16 +397,27 @@ impl Main {
         while start < text.len() && !text.is_char_boundary(start) {
             start += 1;
         }
-        let chunk = &text[start..];
+        let mut chunk = &text[start..];
         self.live_offset = size;
 
+        // 从文件中间接上时，第一行只有后半截，丢掉，免得解析出残缺的日志行。
+        if self.live_skip_first_line {
+            match chunk.find('\n') {
+                Some(i) => {
+                    chunk = &chunk[i + 1..];
+                    self.live_skip_first_line = false;
+                }
+                None => return Ok(0),
+            }
+        }
+
         let opts = Main::options();
-        let parsed = parse::parse_log(chunk, &opts);
-        if parsed.records.is_empty() {
+        let feed = self.parser.feed(chunk, &opts);
+        if feed.records.is_empty() {
             return Ok(0);
         }
-        let added = parsed.records.len();
-        self.records.extend(parsed.records);
+        let added = feed.records.len();
+        self.records.extend(feed.records);
         if self.records.len() > LIVE_CAP {
             let drop = self.records.len() - LIVE_CAP;
             self.records.drain(0..drop);
