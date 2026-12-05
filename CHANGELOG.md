@@ -1,5 +1,17 @@
 # 变更记录
 
+0.1.3 — 日志框架覆盖补齐
+
+· log4j 1.x：新增 `log4j.properties`（`log4j.appender.*.File=` / `.fileName=`）与 `log4j.xml`（`<param name="File" value=""/>`）
+· log4j2：新增 properties（`appender.*.fileName`）、YAML、JSON 配置；XML 的 `fileName` 原本已支持
+· log4j2 XML 的 `<property>` 变量：`<property name="basePath">log</property>` 加 `fileName="${basePath}/all.log"` 这种先定义目录再引用的写法，现在会先建变量表再展开。此前只认 `${X:-默认值}`，纯 `${basePath}` 直接放弃，整份配置一个路径都解析不出来
+· 常见落点补上 `log/`（单数）目录：`log/all.log`、`log/debug.log`、`log/info.log`、`log/error.log` 等
+· 自动查找的失败诊断不再只说「没找到」：会列出扫到哪个配置文件、解析出哪些路径、哪个路径以什么原因打不开（带项目根），一步能看出断在哪
+· 相对路径除了按项目根和模块根试，最后再拼成绝对路径试一次；`module_root` 修正对 Windows 反斜杠绝对路径的处理
+· 配置通配由 `log4j2*.xml` 扩为 `log4j*` 全格式，logback 的 xml / groovy 不变
+· 排除两类误判：值像 Java 类名（`org.apache.log4j.FileAppender`）不当作路径；带 `%d` / `%i` 的滚动模板跳过
+· 新增 5 条解析测试（含多 appender 共用 basePath、变量循环引用），共 43 项
+
 0.1.2 — 修掉两个仍有错配风险的还原问题
 
 · 配对回退：`match_pending` 精确匹配失败后的退化匹配，现在会检查上下文是否冲突。线程或 logger 两边都已知且不同时直接拒绝，把该 Parameters 行记为无法匹配，不再把窗口外另一请求的参数拼到当前语句上（该错误 SQL 此前会进入复制与历史）
