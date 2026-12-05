@@ -26,6 +26,10 @@ const LIVE_CAP: usize = 60;
 const HISTORY_CAP: usize = 12;
 /// 文件小于这个值时从头解析，否则只解析末尾这段。
 const LIVE_TAIL: u64 = 256 * 1024;
+/// 宿主 sandbox 的整文件读取上限（`sandbox::MAX_READ_BYTES = 16 << 20`）。
+/// 插件 API 只给 `read_file`，没有范围读取，超过这个大小必然被拒；
+/// 提前判断，把监听停下来并报出来，而不是一直显示「监听中」却读不到新内容。
+const HOST_MAX_READ: u64 = 16 << 20;
 
 #[derive(Default)]
 struct Main {
@@ -61,6 +65,11 @@ struct Main {
     picked: Option<String>,
     /// 清单里的插件版本，显示在面板标题旁边。
     version: String,
+    /// 结果列表的排序：`asc` = 日志原顺序，`desc` = 时间倒序。存 storage，跨会话记住。
+    sort: String,
+    /// 监听被暂停的原因（日志超过宿主读取上限）。面板据此显示可操作的错误，
+    /// 不会一边读不到内容一边亮着「监听中」。
+    watch_error: Option<String>,
 }
 
 impl Main {
@@ -96,9 +105,11 @@ impl Main {
     }
 
     fn status(&self) {
-        let count = if self.watching { self.records.len() } else { self.manual.len() };
+        let count = if self.watching || self.watch_error.is_some() { self.records.len() } else { self.manual.len() };
         let text = if self.watching {
             format!("SQL ● {count}")
+        } else if self.watch_error.is_some() {
+            format!("SQL ⚠ {count}")
         } else if count == 0 {
             "SQL ⏸".to_string()
         } else {
@@ -110,6 +121,7 @@ impl Main {
                 text,
                 tooltip: Some(match &self.live_path {
                     Some(p) if self.watching => format!("正在监听 {p}"),
+                    _ if self.watch_error.is_some() => self.watch_error.clone().unwrap_or_default(),
                     _ => "MyBatis Log Restorer：点击开始检测日志文件".into(),
                 }),
                 command: Some(if self.watching { "stop-watch".into() } else { "watch-log".into() }),
@@ -256,6 +268,7 @@ impl Main {
         self.watching = true;
         self.auto_attached = auto;
         self.live_path = Some(path.clone());
+        self.watch_error = None;
         self.records.clear();
         self.live_offset = if size > LIVE_TAIL { size - LIVE_TAIL } else { 0 };
         // 换文件等于换上下文：清掉上一次的待配对语句与半行。
@@ -266,7 +279,15 @@ impl Main {
         self.status();
 
         // 把已有的尾部内容先解析一遍，面板不会空着等新日志。
-        let added = self.consume(&path, inside_project, project.as_ref())?;
+        let added = match self.consume(&path, inside_project, project.as_ref()) {
+            Ok(added) => added,
+            Err(ConsumeError::TooLarge(size)) => {
+                // 一接上就超限：直接进暂停态，别返回「正在监听」。
+                self.pause_watch(&path, size);
+                return Err(Error::Failed(self.watch_error.clone().unwrap_or_default()));
+            }
+            Err(ConsumeError::Read(e)) => return Err(e),
+        };
         self.post(json!({
             "op": "watching",
             "path": path,
@@ -280,6 +301,7 @@ impl Main {
     fn stop_watch(&mut self) {
         self.watching = false;
         self.auto_attached = false;
+        self.watch_error = None;
         // 用户是明确停掉的：本次会话别再自动接管同一个文件。
         self.declined = self.live_path.clone();
         let _ = host::storage::set("watch_path", "");
@@ -331,6 +353,20 @@ impl Main {
         self.picked = host::storage::get("picked_path").ok().flatten().filter(|p| !p.trim().is_empty());
     }
 
+    /// 排序偏好跟着插件存储走，面板重建、换项目都还在。
+    fn load_sort(&mut self) {
+        self.sort = host::storage::get("sort_mode")
+            .ok()
+            .flatten()
+            .filter(|s| s == "desc")
+            .unwrap_or_else(|| "asc".into());
+    }
+
+    fn set_sort(&mut self, mode: &str) {
+        self.sort = if mode == "desc" { "desc".into() } else { "asc".into() };
+        let _ = host::storage::set("sort_mode", &self.sort);
+    }
+
     /// 弹文件选择框，选中就接管并记成手动选择。
     fn pick_dialog(&mut self, ctx: &Invocation) {
         let picked = host::pick_file(
@@ -370,25 +406,34 @@ impl Main {
         path: &str,
         inside_project: bool,
         project: Option<&openidea_plugin::Project>,
-    ) -> Result<usize, Error> {
+    ) -> Result<usize, ConsumeError> {
         let size = if inside_project {
             project.ok_or_else(|| Error::NotFound("project".into()))?.stat(path).map_err(|e| read_error(path, &e))?.size
         } else {
             host::fs::stat(path).map_err(|e| read_error(path, &e))?.size
         };
-        if size < self.live_offset {
-            // 日志轮转或被截断，从头再来；上一次的待配对语句也不再属于这个文件。
-            self.live_offset = 0;
-            self.parser.reset();
-            self.live_skip_first_line = false;
-        }
-        if size <= self.live_offset {
-            return Ok(0);
+        // 读之前先按文件大小定策略：超上限就停，轮转就重来，没新增就跳过。
+        match read_plan(size, self.live_offset) {
+            ReadPlan::TooLarge => return Err(ConsumeError::TooLarge(size)),
+            ReadPlan::Restart => {
+                // 日志轮转或被截断，从头再来；上一次的待配对语句也不再属于这个文件。
+                self.live_offset = 0;
+                self.parser.reset();
+                self.live_skip_first_line = false;
+                if size == 0 {
+                    return Ok(0);
+                }
+            }
+            ReadPlan::Idle => return Ok(0),
+            ReadPlan::Read => {}
         }
         let text = if inside_project {
-            project.ok_or_else(|| Error::NotFound("project".into()))?.read_file(path).map_err(|e| read_error(path, &e))?
+            project
+                .ok_or_else(|| Error::NotFound("project".into()))?
+                .read_file(path)
+                .map_err(|e| ConsumeError::Read(read_error(path, &e)))?
         } else {
-            host::fs::read_file(path).map_err(|e| read_error(path, &e))?
+            host::fs::read_file(path).map_err(|e| ConsumeError::Read(read_error(path, &e)))?
         };
         let mut start = self.live_offset as usize;
         if start > text.len() {
@@ -449,10 +494,42 @@ impl Main {
         match self.consume(&path, inside, project.as_ref()) {
             Ok(0) => {}
             Ok(_) => self.push_live(),
-            Err(e) => {
-                let _ = host::log(openidea_plugin::LogLevel::Warn, &format!("读取 {path} 失败: {e}"));
+            Err(ConsumeError::TooLarge(size)) => self.pause_watch(&path, size),
+            Err(ConsumeError::Read(e)) => {
+                // 宿主以「文件过大」拒绝时也不能继续假装在监听。
+                if is_size_refusal(&e) {
+                    self.pause_watch(&path, 0);
+                } else {
+                    let _ = host::log(openidea_plugin::LogLevel::Warn, &format!("读取 {path} 失败: {e}"));
+                }
             }
         }
+    }
+
+    /// 停下监听并把原因摆到面板上：状态灯不再亮，错误条给出可操作提示。
+    fn pause_watch(&mut self, path: &str, size: u64) {
+        self.watching = false;
+        self.auto_attached = false;
+        let what = if size > 0 {
+            format!("已增长到 {}", human_size(size))
+        } else {
+            "超过 16 MiB".to_string()
+        };
+        let reason = format!(
+            "日志文件{what}，超过宿主 {} MiB 的整文件读取上限，实时监听已暂停。\
+             轮转或清理该日志后点「重试」；已还原的 SQL 仍留在列表里。",
+            HOST_MAX_READ >> 20
+        );
+        self.watch_error = Some(reason.clone());
+        self.status();
+        self.post(json!({
+            "op": "watch-paused",
+            "path": self.live_path.clone().unwrap_or_else(|| path.to_string()),
+            "size": size,
+            "limit": HOST_MAX_READ,
+            "message": reason,
+        }));
+        let _ = host::log(openidea_plugin::LogLevel::Warn, &format!("{path}: {reason}"));
     }
 
     fn clear_all(&mut self) {
@@ -492,6 +569,8 @@ impl Main {
             "declined": self.declined.clone().unwrap_or_default(),
             "report": self.report.as_ref().map(|r| r.to_json()),
             "path": self.live_path.clone().unwrap_or_default(),
+            "sort": self.sort,
+            "watchError": self.watch_error.clone().unwrap_or_default(),
         })
     }
 
@@ -505,11 +584,33 @@ impl Main {
             "ready" => {
                 self.load_history();
                 self.load_picked();
+                self.load_sort();
                 // 先把缓存里的结果摆出来，探测结果回来再替换状态条。
                 self.post(self.state());
                 self.probe(ctx);
             }
+            "sort" => {
+                let mode = msg.get("sort").and_then(|v| v.as_str()).unwrap_or("");
+                self.set_sort(mode);
+            }
             "redetect" => self.probe(ctx),
+            "watch-retry" => {
+                let Some(path) = self.live_path.clone() else { return };
+                self.watch_error = None;
+                self.declined = None;
+                match self.attach(ctx, &path, false) {
+                    Ok(_) => host::notify(
+                        NotificationLevel::Info,
+                        "MyBatis Log Restorer",
+                        &format!("继续监听 {path}"),
+                    ),
+                    // 超限的情况 pause_watch 已经发过错误条，别再叠一个 toast。
+                    Err(e) if self.watch_error.is_none() => {
+                        self.post(json!({ "op": "error", "message": e.to_string() }))
+                    }
+                    Err(_) => {}
+                }
+            }
             "attach" => {
                 let path = msg.get("path").and_then(|v| v.as_str()).unwrap_or("");
                 self.pick(ctx, path);
@@ -658,6 +759,7 @@ impl Plugin for Main {
         host::subscribe(EventKind::WatchedFilesChanged)?;
         self.load_history();
         self.load_picked();
+        self.load_sort();
         if let Ok(Some(path)) = host::storage::get("watch_path") {
             if !path.is_empty() {
                 self.live_path = Some(path);
@@ -738,3 +840,102 @@ impl Views for Main {
 }
 
 openidea_plugin::register_plugin!(Main, views);
+
+/// 一次增量读取的失败类型。
+enum ConsumeError {
+    /// 文件超过宿主整文件读取上限，读下去必然被拒。
+    TooLarge(u64),
+    Read(Error),
+}
+
+impl From<Error> for ConsumeError {
+    fn from(e: Error) -> Self {
+        ConsumeError::Read(e)
+    }
+}
+
+/// `consume` 读取前的策略，抽成纯函数便于覆盖「监听中文件增长越界」的边界。
+#[derive(Debug, PartialEq)]
+enum ReadPlan {
+    /// 超过宿主读取上限，应暂停监听并报错。
+    TooLarge,
+    /// 文件变短（轮转/截断），从 0 重新读。
+    Restart,
+    /// 没有新内容。
+    Idle,
+    /// 有新增内容要读。
+    Read,
+}
+
+fn read_plan(size: u64, offset: u64) -> ReadPlan {
+    if size > HOST_MAX_READ {
+        ReadPlan::TooLarge
+    } else if size < offset {
+        ReadPlan::Restart
+    } else if size == offset {
+        ReadPlan::Idle
+    } else {
+        ReadPlan::Read
+    }
+}
+
+/// 宿主 sandbox 对超限文件的拒绝文案：`…: file is larger than 16 MiB`。
+fn is_size_refusal(e: &Error) -> bool {
+    let text = e.to_string();
+    text.contains("larger than") || text.contains("too large")
+}
+
+fn human_size(bytes: u64) -> String {
+    let mb = bytes as f64 / (1024.0 * 1024.0);
+    if mb >= 1024.0 {
+        format!("{:.1} GiB", mb / 1024.0)
+    } else {
+        format!("{mb:.1} MiB")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn healthy_growth_reads_then_pauses_at_limit() {
+        // 监听中日志正常增长：两次读取把偏移推到上限。
+        let mut offset = HOST_MAX_READ - 4096;
+        for size in [HOST_MAX_READ - 2048, HOST_MAX_READ] {
+            assert_eq!(read_plan(size, offset), ReadPlan::Read);
+            offset = size;
+        }
+        // 再涨 1 字节，下一次 tick 必须判定暂停，而不是继续显示监听中。
+        assert_eq!(read_plan(HOST_MAX_READ + 1, offset), ReadPlan::TooLarge);
+    }
+
+    #[test]
+    fn limit_boundary_is_inclusive() {
+        assert_eq!(read_plan(HOST_MAX_READ - 1, 0), ReadPlan::Read);
+        assert_eq!(read_plan(HOST_MAX_READ, 0), ReadPlan::Read);
+        assert_eq!(read_plan(HOST_MAX_READ + 1, 0), ReadPlan::TooLarge);
+    }
+
+    #[test]
+    fn rotation_and_idle_states() {
+        assert_eq!(read_plan(100, 900), ReadPlan::Restart);
+        assert_eq!(read_plan(900, 900), ReadPlan::Idle);
+        assert_eq!(read_plan(0, 0), ReadPlan::Idle);
+    }
+
+    #[test]
+    fn size_refusal_is_recognised() {
+        assert!(is_size_refusal(&Error::Failed(
+            "/x/all.log: file is larger than 16 MiB".into()
+        )));
+        assert!(!is_size_refusal(&Error::Failed("permission denied".into())));
+    }
+
+    #[test]
+    fn human_size_switches_units() {
+        assert_eq!(human_size(16 << 20), "16.0 MiB");
+        assert_eq!(human_size((16 << 20) + 1), "16.0 MiB");
+        assert_eq!(human_size(2 << 30), "2.0 GiB");
+    }
+}

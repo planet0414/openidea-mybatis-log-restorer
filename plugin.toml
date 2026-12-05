@@ -1,12 +1,19 @@
 id = "planet0414.mybatis-log-restorer"
 name = "MyBatis Log Restorer"
-version = "0.1.2"
+version = "0.1.3"
 description = "把 MyBatis 日志还原成可直接执行的 SQL。打开面板会自动找日志文件（logback / log4j2 / application 里配的路径、logs/app.log 等常见落点、最后扫 **/*.log），唯一命中直接接管，多个候选列出来点一个，找不到就说明断在哪一步。另有粘贴 / 编辑器选区 / 剪贴板三种入口，按参数类型回填，处理引号转义与字符串里的问号；面板显示 SQL 类型、时间、影响行数与参数对照表，支持搜索、复制与历史。全部在本机计算，不联网、不执行程序。"
 authors = ["planet0414"]
 license = "MIT"
-change-notes = """0.1.2 — 修掉两个仍有错配风险的还原问题
-· 线程 / logger 已明确且不同时，不再因为「只剩一条待配对语句」就退化匹配：截取日志或从文件尾部接入时，窗口外请求的参数会被拒绝，而不是拼到当前语句上
-· `null, hello(String)` 这类歧义按 SQL 占位符个数判定：三个占位符还原成 NULL, 'hello', 7，只有一个占位符才当成内容为 null, hello 的字符串
+change-notes = """0.1.3 — 结果列表可按时间倒序，日志框架覆盖补齐
+· 排序：工具栏加「正序 / 倒序」切换，倒序时最新还原的 SQL 置顶，不用再往下滚；两个页签共用一份偏好，跨会话记住
+· 排序细节：按时间戳的真实时刻倒序，带 `+08:00` / `Z` 等时区的日志也能排对；没有日期或无法解析的记录排在有日期的之后，按解析先后倒排；「复制全部」按当前展示顺序复制
+· log4j 1.x：properties 的 log4j.appender.*.File=、XML 布局的 <param name="File" value=""/> 现在都能读出日志路径
+· log4j2：除 XML 外，新增 properties（appender.*.fileName）、YAML、JSON 三种配置格式
+· log4j2 XML 的 `${basePath}` 变量引用现在能解析（`<property name="basePath">log</property>` + `fileName="${basePath}/all.log"`），这类配置此前一个路径都读不出来
+· 常见落点补上单数的 `log/` 目录：log/all.log、log/debug.log、log/info.log 等
+· 自动查找失败时给出具体断点：扫到哪个配置、解析出哪些路径、哪个打不开及原因
+· 顺带排除两类误判：名为 FILE 的 appender 被赋的实现类（org.apache.log4j.FileAppender）、带 %d 的滚动文件名模板
+· 实时监听：日志涨过宿主 16 MiB 的整文件读取上限时，不再一边亮着「监听中」一边读不到新内容——监听暂停、状态灯转黄、状态条下常驻原因与「重试」
 · 首个公开版本：自动找日志、实时监听、粘贴 / 选区 / 剪贴板三种入口、按类型回填、搜索与历史；全部在本机计算，不联网、不执行程序"""
 categories = ["tools"]
 icon = "icons/icon.svg"
