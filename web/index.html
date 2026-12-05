@@ -80,6 +80,12 @@
   }
   button[disabled] { opacity: .45; cursor: default; }
 
+  /* 排序切换：开启倒序时用强调色，一眼看出当前不是日志原顺序。 */
+  button.sort.on {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+
   /* ---------- header ---------- */
   .header {
     display: flex;
@@ -413,6 +419,13 @@
     font-size: 11.5px;
     color: var(--fg-muted);
   }
+  /* 搜索框吃掉剩余宽度，右侧按钮固定不缩。原来固定 260px 的基准，
+     加上排序按钮后在窄面板里会把「复制全部」挤出可视区。 */
+  .toolbar-line .search {
+    flex: 1 1 150px;
+    min-width: 84px;
+  }
+  .toolbar-line .spacer { flex: 0 0 0; }
   /* 计数不能被压成竖排，「复制全部」也要留在同一行。 */
   .toolbar-line #summary-live,
   .toolbar-line #summary-manual {
@@ -832,6 +845,7 @@
         </span>
         <span id="summary-live"></span>
         <span class="spacer"></span>
+        <button class="mini sort" id="sort-live" title="按时间排序">正序</button>
         <button class="mini" data-copy-all="live">复制全部</button>
       </div>
 
@@ -868,6 +882,7 @@
         </span>
         <span id="summary-manual"></span>
         <span class="spacer"></span>
+        <button class="mini sort" id="sort-manual" title="按时间排序">正序</button>
         <button class="mini" data-copy-all="manual">复制全部</button>
       </div>
 
@@ -914,6 +929,10 @@
   var lastCopyText = "";
   /// 用户手动点过页签后，不要再被自动切页签打断。
   var tabTouched = false;
+
+  // 排序偏好：asc = 日志原顺序，desc = 时间倒序（最新在前）。
+  // 两个页签共用一份；真正的存储由宿主做（`op: "sort"`），面板重建后从 state 拿回来。
+  var sortMode = "asc";
 
   function $(id) { return document.getElementById(id); }
 
@@ -1025,11 +1044,24 @@
     return parts.join("\n").toLowerCase();
   }
 
+  /// 倒序：整批都有时间戳就按时间，否则按追加顺序倒排。
+  /// 时间戳是 `2026-12-03 15:41:02.318`，定长格式，字符串比较即时间先后。
+  function sortRecords(list, mode) {
+    if (mode !== "desc" || list.length < 2) { return list; }
+    var items = list.map(function (r, i) { return { r: r, i: i }; });
+    var timed = list.every(function (r) { return !!(r.time || "").trim(); });
+    items.sort(function (a, b) {
+      if (timed && a.r.time !== b.r.time) { return a.r.time < b.r.time ? 1 : -1; }
+      return b.i - a.i;
+    });
+    return items.map(function (x) { return x.r; });
+  }
+
   function visibleRecords(name) {
     var s = paneState(name);
     var q = (s.query || "").trim().toLowerCase();
-    if (!q) { return s.records; }
-    return s.records.filter(function (r) { return haystack(r).indexOf(q) >= 0; });
+    var list = q ? s.records.filter(function (r) { return haystack(r).indexOf(q) >= 0; }) : s.records;
+    return sortRecords(list, sortMode);
   }
 
   // ---------- 渲染 ----------
@@ -1073,6 +1105,15 @@
     // 搜索框的清除按钮
     var clearBtn = $(idOf(name, "search-clear"));
     if (clearBtn) { clearBtn.classList.toggle("hidden", !filtering); }
+
+    // 排序按钮：文案表示当前状态，倒序时高亮。
+    var sortBtn = $(idOf(name, "sort"));
+    if (sortBtn) {
+      var desc = sortMode === "desc";
+      sortBtn.textContent = desc ? "倒序" : "正序";
+      sortBtn.classList.toggle("on", desc);
+      sortBtn.title = desc ? "当前最新在前，点击恢复日志原顺序" : "当前按日志原顺序，点击切换为最新在前";
+    }
 
     // 页签角标
     var num = $(idOf(name, "num"));
@@ -1448,6 +1489,18 @@
       copyText(recs.map(function (r) { return r.sql + ";"; }).join("\n\n"));
     });
   });
+  // 排序切换：两个页签共用一个偏好，切完两边都重画。
+  ["live", "manual"].forEach(function (name) {
+    var btn = $(idOf(name, "sort"));
+    if (!btn) { return; }
+    btn.addEventListener("click", function () {
+      sortMode = sortMode === "desc" ? "asc" : "desc";
+      post({ op: "sort", sort: sortMode });
+      renderPane("live");
+      renderPane("manual");
+      toast(sortMode === "desc" ? "已切换为最新在前" : "已恢复日志原顺序");
+    });
+  });
   // 搜索框：输入即过滤，Esc 清空，"/" 直接聚焦当前页签的搜索框。
   ["live", "manual"].forEach(function (name) {
     var input = $(idOf(name, "search"));
@@ -1574,6 +1627,8 @@
     }
     if (typeof msg.input === "string" && msg.input) { block(msg.input); }
     if (msg.history) { renderHistory(msg.history); }
+    // 排序偏好由宿主存着，恢复面板时带回来。
+    if (msg.sort === "desc" || msg.sort === "asc") { sortMode = msg.sort; }
     renderLiveBar();
     renderPane("live");
     renderPane("manual");

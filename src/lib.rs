@@ -61,6 +61,8 @@ struct Main {
     picked: Option<String>,
     /// 清单里的插件版本，显示在面板标题旁边。
     version: String,
+    /// 结果列表的排序：`asc` = 日志原顺序，`desc` = 时间倒序。存 storage，跨会话记住。
+    sort: String,
 }
 
 impl Main {
@@ -331,6 +333,20 @@ impl Main {
         self.picked = host::storage::get("picked_path").ok().flatten().filter(|p| !p.trim().is_empty());
     }
 
+    /// 排序偏好跟着插件存储走，面板重建、换项目都还在。
+    fn load_sort(&mut self) {
+        self.sort = host::storage::get("sort_mode")
+            .ok()
+            .flatten()
+            .filter(|s| s == "desc")
+            .unwrap_or_else(|| "asc".into());
+    }
+
+    fn set_sort(&mut self, mode: &str) {
+        self.sort = if mode == "desc" { "desc".into() } else { "asc".into() };
+        let _ = host::storage::set("sort_mode", &self.sort);
+    }
+
     /// 弹文件选择框，选中就接管并记成手动选择。
     fn pick_dialog(&mut self, ctx: &Invocation) {
         let picked = host::pick_file(
@@ -492,6 +508,7 @@ impl Main {
             "declined": self.declined.clone().unwrap_or_default(),
             "report": self.report.as_ref().map(|r| r.to_json()),
             "path": self.live_path.clone().unwrap_or_default(),
+            "sort": self.sort,
         })
     }
 
@@ -505,9 +522,14 @@ impl Main {
             "ready" => {
                 self.load_history();
                 self.load_picked();
+                self.load_sort();
                 // 先把缓存里的结果摆出来，探测结果回来再替换状态条。
                 self.post(self.state());
                 self.probe(ctx);
+            }
+            "sort" => {
+                let mode = msg.get("sort").and_then(|v| v.as_str()).unwrap_or("");
+                self.set_sort(mode);
             }
             "redetect" => self.probe(ctx),
             "attach" => {
@@ -658,6 +680,7 @@ impl Plugin for Main {
         host::subscribe(EventKind::WatchedFilesChanged)?;
         self.load_history();
         self.load_picked();
+        self.load_sort();
         if let Ok(Some(path)) = host::storage::get("watch_path") {
             if !path.is_empty() {
                 self.live_path = Some(path);
